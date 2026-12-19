@@ -1,0 +1,26 @@
+{
+  "name": "marketplace-deal-sniper",
+  "version": "3.0.0",
+  "description": "Modular browser userscript & deal-valuation engine for finding underpriced smartphones, PC components, and cameras across Facebook Marketplace, Shopee, Lazada, Kaidee, Carousell & eBay.",
+  "type": "module",
+  "main": "dist/marketplace-deal-sniper.user.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "npm run build && node --check dist/marketplace-deal-sniper.user.js && npm test"
+  },
+  "keywords": [
+    "userscript",
+    "tampermonkey",
+    "facebook-marketplace",
+    "shopee",
+    "lazada",
+    "deal-finder",
+    "pc-hardware"
+  ],
+  "author": "Anton Skapik",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

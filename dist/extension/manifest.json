@@ -1,0 +1,73 @@
+{
+  "manifest_version": 3,
+  "name": "Marketplace Deal Sniper",
+  "version": "3.0.0",
+  "description": "Modular deal-valuation sniper for Facebook Marketplace, Shopee, Lazada, Kaidee, Carousell & eBay.",
+  "permissions": [
+    "storage"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Marketplace Deal Sniper",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.facebook.com/*",
+        "https://m.facebook.com/*",
+        "https://facebook.com/*",
+        "https://web.facebook.com/*",
+        "https://*.shopee.co.th/*",
+        "https://shopee.co.th/*",
+        "https://*.shopee.sg/*",
+        "https://shopee.sg/*",
+        "https://*.shopee.com.my/*",
+        "https://shopee.com.my/*",
+        "https://*.shopee.ph/*",
+        "https://shopee.ph/*",
+        "https://*.shopee.vn/*",
+        "https://shopee.vn/*",
+        "https://*.shopee.co.id/*",
+        "https://shopee.co.id/*",
+        "https://*.lazada.co.th/*",
+        "https://lazada.co.th/*",
+        "https://*.lazada.sg/*",
+        "https://lazada.sg/*",
+        "https://*.lazada.com.my/*",
+        "https://lazada.com.my/*",
+        "https://*.lazada.com.ph/*",
+        "https://lazada.com.ph/*",
+        "https://*.lazada.vn/*",
+        "https://lazada.vn/*",
+        "https://*.lazada.co.id/*",
+        "https://lazada.co.id/*",
+        "https://*.kaidee.com/*",
+        "https://kaidee.com/*",
+        "https://*.carousell.com/*",
+        "https://carousell.com/*",
+        "https://*.carousell.sg/*",
+        "https://carousell.sg/*",
+        "https://*.ebay.com/*",
+        "https://ebay.com/*",
+        "https://*.ebay.co.uk/*",
+        "https://ebay.co.uk/*",
+        "https://*.ebay.de/*",
+        "https://ebay.de/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
