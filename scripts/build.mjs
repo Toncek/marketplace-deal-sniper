@@ -24,6 +24,8 @@ const MATCH_HOSTS = [
     'lazada.com.ph',
     'lazada.vn',
     'lazada.co.id',
+    'aliexpress.com',
+    'aliexpress.us',
     'kaidee.com',
     'carousell.com',
     'carousell.sg',
@@ -560,7 +562,7 @@ function buildUserscriptHeader() {
 // @name         Marketplace Deal Sniper
 // @namespace    marketplace-deal-sniper
 // @version      3.0.0
-// @description  Modular deal-valuation sniper for Facebook Marketplace, Shopee, Lazada, Kaidee, Carousell & eBay.
+// @description  Modular deal-valuation sniper for Facebook Marketplace, Shopee, Lazada, AliExpress, Kaidee, Carousell & eBay.
 // @author       Anton Skapik
 // @license      MIT
 // @grant        GM_getValue
@@ -681,7 +683,7 @@ function buildExtensionManifest() {
         manifest_version: 3,
         name: 'Marketplace Deal Sniper',
         version: '3.0.0',
-        description: 'Modular deal-valuation sniper for Facebook Marketplace, Shopee, Lazada, Kaidee, Carousell & eBay.',
+        description: 'Modular deal-valuation sniper for Facebook Marketplace, Shopee, Lazada, AliExpress, Kaidee, Carousell & eBay.',
         permissions: ['storage'],
         icons: {
             16: 'icons/icon16.png',

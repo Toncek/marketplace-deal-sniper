@@ -2,6 +2,7 @@ const MARKETPLACE_LINKS = [
     { label: 'FB Marketplace', url: 'https://www.facebook.com/marketplace/' },
     { label: 'Shopee TH', url: 'https://shopee.co.th/' },
     { label: 'Lazada TH', url: 'https://www.lazada.co.th/' },
+    { label: 'AliExpress', url: 'https://www.aliexpress.com/' },
     { label: 'Kaidee', url: 'https://www.kaidee.com/' },
     { label: 'Carousell SG', url: 'https://www.carousell.sg/' },
     { label: 'eBay', url: 'https://www.ebay.com/' },

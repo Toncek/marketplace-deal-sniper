@@ -5,7 +5,7 @@
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-blue.svg)](#architecture)
 [![Dual Build](https://img.shields.io/badge/build-Userscript%20%2B%20MV3%20Extension-7c3aed.svg)](#installation)
 
-A **zero-dependency browser userscript, Manifest V3 extension, and deal-valuation engine** that hunts underpriced listings, filters out scams/defects/SKU-bait ads, and ranks true value across **Facebook Marketplace, Shopee, Lazada, Kaidee, Carousell, and eBay**.
+A **zero-dependency browser userscript, Manifest V3 extension, and deal-valuation engine** that hunts underpriced listings, filters out scams/defects/SKU-bait ads, and ranks true value across **Facebook Marketplace, Shopee, Lazada, AliExpress, Kaidee, Carousell, and eBay**.
 
 Built with a **Universal Custom Regex & Rule Engine** so you can hunt **anything** — from flagship phones and `RTX 3060 12GB`-class GPUs to 32GB developer laptops, mirrorless cameras, or custom niche gear — using either built-in hardware valuation catalogs or your own include/exclude/defect rules with **Live Auto Market Median** pricing.
 
@@ -45,6 +45,7 @@ flowchart LR
         FB["Facebook Marketplace<br/>(Deep __bbox Relay + Polite Fetch)"]
         SH["Shopee<br/>(Passive DOM + SKU Bait Filter)"]
         LZ["Lazada<br/>(Passive DOM + LazMall/JSON-LD)"]
+        AE["AliExpress<br/>(Passive DOM + Split Price/Shipping)"]
         GC["Kaidee / Carousell / eBay<br/>(Semantic Cards + JSON-LD)"]
     end
 
@@ -115,6 +116,7 @@ Custom rules and presets can be saved to cross-site storage or exported/imported
 | **Facebook Marketplace** | `www.facebook.com`, `web.facebook.com`, `m.facebook.com` | Yes (polite 2-worker fetch, 420–680ms jitter, stops on HTTP 429) | Iterative 40+ level `__bbox` Relay JSON parser, `is_sold`/`is_pending` filter, `creation_time` freshness, seller age check, strikethrough & placeholder (`฿1`/`฿12,345`) real-price recovery |
 | **Shopee** | `shopee.co.th`, `.sg`, `.com.my`, `.ph`, `.vn`, `.co.id` | Passive (DOM cards + active PDP) | Multi-SKU bait-range detection (`฿199 - ฿18,900`), Mall / Preferred badges, star rating, sold volume parsing (`1.2พัน` / `1.2k`), Overseas origin tag |
 | **Lazada** | `lazada.co.th`, `.sg`, `.com.my`, `.com.ph`, `.vn`, `.co.id` | Passive (DOM cards + active PDP) | `[data-qa-locator="product-item"]` harvester, LazMall trust boost, rating/sold parsing, Overseas flag, JSON-LD PDP inspection |
+| **AliExpress** | `aliexpress.com`, `*.aliexpress.com`, `aliexpress.us`, `*.aliexpress.us` | Passive (DOM cards + active PDP) | Split price-span joining, landed shipping cost addition, Choice / Official Store / Brand+ badges, rating & sold volume parsing, Welcome deal tagging, JSON-LD PDP inspection |
 | **Kaidee / Carousell / eBay** | `kaidee.com`, `carousell.*`, `ebay.*` | Passive (DOM cards + active PDP) | Semantic listing card harvesting, JSON-LD `@type: Product`/`Offer` & OpenGraph metadata extraction |
 
 ---

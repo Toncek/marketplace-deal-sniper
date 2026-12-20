@@ -195,7 +195,7 @@ test('userscript bundle: valid ==UserScript== header, @match hosts, URLs, and cl
   assert.match(code, /@downloadURL\s+https:\/\/raw\.githubusercontent\.com\/Toncek\/marketplace-deal-sniper\/main\/dist\/marketplace-deal-sniper\.user\.js/);
   assert.match(code, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/Toncek\/marketplace-deal-sniper\/main\/dist\/marketplace-deal-sniper\.user\.js/);
 
-  for (const host of ['facebook.com', 'shopee.co.th', 'lazada.co.th', 'kaidee.com', 'carousell.com', 'ebay.com']) {
+  for (const host of ['facebook.com', 'shopee.co.th', 'lazada.co.th', 'aliexpress.com', 'kaidee.com', 'carousell.com', 'ebay.com']) {
     assert.ok(code.includes(`@match`) && code.includes(host), `Missing @match for ${host}`);
   }
 

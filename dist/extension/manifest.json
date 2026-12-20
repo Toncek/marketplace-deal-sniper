@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Marketplace Deal Sniper",
   "version": "3.0.0",
-  "description": "Modular deal-valuation sniper for Facebook Marketplace, Shopee, Lazada, Kaidee, Carousell & eBay.",
+  "description": "Modular deal-valuation sniper for Facebook Marketplace, Shopee, Lazada, AliExpress, Kaidee, Carousell & eBay.",
   "permissions": [
     "storage"
   ],
@@ -51,6 +51,10 @@
         "https://lazada.vn/*",
         "https://*.lazada.co.id/*",
         "https://lazada.co.id/*",
+        "https://*.aliexpress.com/*",
+        "https://aliexpress.com/*",
+        "https://*.aliexpress.us/*",
+        "https://aliexpress.us/*",
         "https://*.kaidee.com/*",
         "https://kaidee.com/*",
         "https://*.carousell.com/*",

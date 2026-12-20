@@ -1,12 +1,14 @@
 import { facebookMarketplaceAdapter } from './facebook-marketplace.js';
 import { shopeeAdapter } from './shopee.js';
 import { lazadaAdapter } from './lazada.js';
+import { aliexpressAdapter } from './aliexpress.js';
 import { genericClassifiedsAdapter } from './generic-classifieds.js';
 
 export const ADAPTERS = [
     facebookMarketplaceAdapter,
     shopeeAdapter,
     lazadaAdapter,
+    aliexpressAdapter,
     genericClassifiedsAdapter,
 ];
 
@@ -23,5 +25,6 @@ export {
     facebookMarketplaceAdapter,
     shopeeAdapter,
     lazadaAdapter,
+    aliexpressAdapter,
     genericClassifiedsAdapter,
 };

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { facebookMarketplaceAdapter } from '../src/adapters/facebook-marketplace.js';
 import { shopeeAdapter } from '../src/adapters/shopee.js';
 import { lazadaAdapter } from '../src/adapters/lazada.js';
+import { aliexpressAdapter } from '../src/adapters/aliexpress.js';
 import { genericClassifiedsAdapter } from '../src/adapters/generic-classifieds.js';
 
 function createMockElement({
@@ -250,6 +251,107 @@ test('lazadaAdapter: getItemId, LazMall, Overseas, rating/sold harvest, and JSON
   assert.equal(pdp.priceAmount, 18500);
   assert.equal(pdp.rating, 4.9);
   assert.equal(pdp.isOfficialMall, true);
+});
+
+test('aliexpressAdapter: matchesHost, getItemId, isFeedPage, split prices, +Shipping landed price, badges, and JSON-LD PDP', () => {
+  assert.equal(aliexpressAdapter.matchesHost('www.aliexpress.com'), true);
+  assert.equal(aliexpressAdapter.matchesHost('aliexpress.us'), true);
+  assert.equal(aliexpressAdapter.matchesHost('m.aliexpress.ru'), true);
+  assert.equal(aliexpressAdapter.matchesHost('example.com'), false);
+
+  assert.equal(aliexpressAdapter.getItemId('https://www.aliexpress.com/item/1005006123456789.html?spm=a2g0o'), '1005006123456789');
+  assert.equal(aliexpressAdapter.getItemId('https://www.aliexpress.us/i/1005009876543210.html'), '1005009876543210');
+  assert.equal(aliexpressAdapter.getItemId('https://www.aliexpress.com/wholesale?productId=10050011223344'), '10050011223344');
+
+  assert.equal(aliexpressAdapter.isFeedPage('/w/wholesale-rtx-4070.html'), true);
+  assert.equal(aliexpressAdapter.isFeedPage('/item/1005006123456789.html'), false);
+  assert.equal(aliexpressAdapter.isFeedPage('/i/1005006123456789.html'), false);
+
+  const card1 = createMockElement({
+    tagName: 'DIV',
+    matchesSelectors: ['[class*="search-item-card" i]'],
+    innerText: 'Choice\nOfficial Store\nXiaomi 15 Ultra 512GB\nTHB\n15,490\n.\n00\n+ Shipping: THB 250.00\nWelcome deal\n500+ sold\n4.9',
+    children: [
+      createMockElement({
+        tagName: 'A',
+        attrs: { href: '/item/1005006123456789.html', title: 'Xiaomi 15 Ultra 512GB' },
+        matchesSelectors: ['a[href*="/item/"]', 'a[title]'],
+      }),
+      createMockElement({
+        tagName: 'DIV',
+        matchesSelectors: ['[class*="price" i]'],
+        innerText: 'THB\n15,490\n.\n00',
+      }),
+    ],
+  });
+
+  const card2 = createMockElement({
+    tagName: 'DIV',
+    matchesSelectors: ['[class*="multi--container" i]'],
+    innerText: 'Brand+\nRTX 4070 Super Graphics Card\nUS $\n429\n.\n99\nFree shipping\nShips from Thailand\n10K+ sold\n4.8',
+    children: [
+      createMockElement({
+        tagName: 'A',
+        attrs: { href: '/item/1005007778889990.html' },
+        matchesSelectors: ['a[href*="/item/"]'],
+      }),
+      createMockElement({
+        tagName: 'DIV',
+        matchesSelectors: ['[class*="price" i]'],
+        innerText: 'US $\n429\n.\n99',
+      }),
+    ],
+  });
+
+  const body = createMockElement({ tagName: 'BODY', children: [card1, card2] });
+  const feedDoc = createMockDoc({ origin: 'https://www.aliexpress.com', pathname: '/wholesale', body });
+
+  const pool = new Map();
+  assert.equal(aliexpressAdapter.harvestVisibleCards(pool, feedDoc), 2);
+
+  const item1 = pool.get('1005006123456789');
+  assert.ok(item1);
+  assert.equal(item1.priceValue, 15740);
+  assert.equal(item1.isOfficialMall, true);
+  assert.equal(item1.isPreferredSeller, true);
+  assert.equal(item1.soldCount, 500);
+  assert.equal(item1.rating, 4.9);
+  assert.equal(item1.isOverseas, true);
+  assert.ok(item1.nonPriceLines.some((l) => /welcome\s*deal/i.test(l)));
+
+  const item2 = pool.get('1005007778889990');
+  assert.ok(item2);
+  assert.equal(item2.priceValue, 429.99);
+  assert.equal(item2.isOfficialMall, true);
+  assert.equal(item2.isOverseas, false);
+  assert.equal(item2.soldCount, 10000);
+  assert.equal(item2.rating, 4.8);
+
+  const pdpDoc = createMockDoc({
+    origin: 'https://www.aliexpress.com',
+    pathname: '/item/1005006123456789.html',
+    body: createMockElement({ tagName: 'BODY', innerText: 'Choice\nOfficial Store\n+ Shipping: THB 250.00' }),
+    scripts: [
+      JSON.stringify({
+        '@type': 'Product',
+        name: 'Xiaomi 15 Ultra 512GB Global',
+        description: 'Official Global Version',
+        brand: { name: 'Xiaomi' },
+        aggregateRating: { ratingValue: '4.9' },
+        offers: { '@type': 'Offer', price: '15490', priceCurrency: 'THB' },
+      }),
+    ],
+  });
+
+  const pdp = aliexpressAdapter.parseCurrentPdp(pdpDoc);
+  assert.equal(pdp.status, 'ok');
+  assert.equal(pdp.id, '1005006123456789');
+  assert.equal(pdp.title, 'xiaomi 15 ultra 512gb global');
+  assert.equal(pdp.priceAmount, 15740);
+  assert.equal(pdp.rating, 4.9);
+  assert.equal(pdp.isOfficialMall, true);
+  assert.equal(pdp.isPreferredSeller, true);
+  assert.equal(pdp.isOverseas, true);
 });
 
 test('genericClassifiedsAdapter: matches Kaidee/Carousell/eBay hosts and parses JSON-LD Product/Offer', () => {
