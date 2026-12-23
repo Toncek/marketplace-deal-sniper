@@ -5,11 +5,43 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 const ROOT_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const USERSCRIPT_PATH = path.join(ROOT_DIR, 'dist', 'marketplace-deal-sniper.user.js');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'dist', 'extension', 'manifest.json');
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-function createVmDomSandbox() {
+const USERSCRIPT_BUNDLES = [
+  {
+    filename: 'marketplace-deal-sniper.user.js',
+    testHost: 'www.facebook.com',
+    testPath: '/marketplace/search/',
+    expectedHosts: ['facebook.com', 'shopee.co.th', 'lazada.co.th', 'aliexpress.com', 'kaidee.com', 'carousell.com', 'ebay.com'],
+  },
+  {
+    filename: 'shopee-deal-sniper.user.js',
+    testHost: 'shopee.co.th',
+    testPath: '/search',
+    expectedHosts: ['shopee.co.th', 'shopee.sg', 'shopee.com.my'],
+  },
+  {
+    filename: 'fb-marketplace-deal-sniper.user.js',
+    testHost: 'www.facebook.com',
+    testPath: '/marketplace/search/',
+    expectedHosts: ['facebook.com', 'web.facebook.com', 'm.facebook.com'],
+  },
+  {
+    filename: 'lazada-deal-sniper.user.js',
+    testHost: 'www.lazada.co.th',
+    testPath: '/catalog/',
+    expectedHosts: ['lazada.co.th', 'lazada.sg', 'lazada.com.my'],
+  },
+  {
+    filename: 'aliexpress-deal-sniper.user.js',
+    testHost: 'www.aliexpress.com',
+    testPath: '/wholesale',
+    expectedHosts: ['aliexpress.com', 'aliexpress.us'],
+  },
+];
+
+function createVmDomSandbox(hostname = 'www.facebook.com', pathname = '/marketplace/search/') {
   const elementsById = new Map();
 
   function makeNode(tagName) {
@@ -92,10 +124,10 @@ function createVmDomSandbox() {
 
   const storage = new Map();
   const locationObj = {
-    hostname: 'www.facebook.com',
-    pathname: '/marketplace/search/',
-    href: 'https://www.facebook.com/marketplace/search/',
-    origin: 'https://www.facebook.com',
+    hostname,
+    pathname,
+    href: `https://${hostname}${pathname}`,
+    origin: `https://${hostname}`,
   };
 
   const document = {
@@ -187,32 +219,51 @@ function walkFiles(dir) {
   return out;
 }
 
-test('userscript bundle: valid ==UserScript== header, @match hosts, URLs, and clean vm execution', () => {
-  const code = fs.readFileSync(USERSCRIPT_PATH, 'utf8');
+test('userscript bundles: all 5 bundles exist, pass syntax check, have valid headers, @run-at document-start, grants, URLs, and clean vm execution', () => {
+  for (const spec of USERSCRIPT_BUNDLES) {
+    const filePath = path.join(ROOT_DIR, 'dist', spec.filename);
+    assert.equal(fs.existsSync(filePath), true, `Missing bundle ${spec.filename}`);
 
-  assert.match(code, /^\/\/ ==UserScript==/);
-  assert.match(code, /\/\/ ==\/UserScript==/);
-  assert.match(code, /@downloadURL\s+https:\/\/raw\.githubusercontent\.com\/Toncek\/marketplace-deal-sniper\/main\/dist\/marketplace-deal-sniper\.user\.js/);
-  assert.match(code, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/Toncek\/marketplace-deal-sniper\/main\/dist\/marketplace-deal-sniper\.user\.js/);
+    const code = fs.readFileSync(filePath, 'utf8');
+    assert.doesNotThrow(() => new vm.Script(code, { filename: spec.filename }), `Syntax error in ${spec.filename}`);
 
-  for (const host of ['facebook.com', 'shopee.co.th', 'lazada.co.th', 'aliexpress.com', 'kaidee.com', 'carousell.com', 'ebay.com']) {
-    assert.ok(code.includes(`@match`) && code.includes(host), `Missing @match for ${host}`);
+    const escapedName = spec.filename.replace(/\./g, '\\.');
+    assert.match(code, /^\/\/ ==UserScript==/, `Missing ==UserScript== in ${spec.filename}`);
+    assert.match(code, /\/\/ ==\/UserScript==/, `Missing ==/UserScript== in ${spec.filename}`);
+    assert.match(code, /@run-at\s+document-start/, `Missing @run-at document-start in ${spec.filename}`);
+    assert.match(code, /@grant\s+GM_openInTab/, `Missing @grant GM_openInTab in ${spec.filename}`);
+    assert.match(code, /@grant\s+GM_addValueChangeListener/, `Missing @grant GM_addValueChangeListener in ${spec.filename}`);
+    assert.match(
+      code,
+      new RegExp(`@downloadURL\\s+https://raw\\.githubusercontent\\.com/Toncek/marketplace-deal-sniper/main/dist/${escapedName}`),
+      `Invalid @downloadURL in ${spec.filename}`
+    );
+    assert.match(
+      code,
+      new RegExp(`@updateURL\\s+https://raw\\.githubusercontent\\.com/Toncek/marketplace-deal-sniper/main/dist/${escapedName}`),
+      `Invalid @updateURL in ${spec.filename}`
+    );
+
+    for (const host of spec.expectedHosts) {
+      assert.ok(code.includes('@match') && code.includes(host), `Missing @match for ${host} in ${spec.filename}`);
+    }
+
+    const sandbox = createVmDomSandbox(spec.testHost, spec.testPath);
+    vm.createContext(sandbox);
+    assert.doesNotThrow(() => {
+      vm.runInContext(code, sandbox, { filename: spec.filename });
+    }, `VM execution failed for ${spec.filename}`);
+    assert.ok(sandbox.window.__mdsSniperBootstrapped, `${spec.filename} should bootstrap on ${spec.testHost}`);
   }
-
-  const sandbox = createVmDomSandbox();
-  vm.createContext(sandbox);
-  assert.doesNotThrow(() => {
-    vm.runInContext(code, sandbox, { filename: 'marketplace-deal-sniper.user.js' });
-  });
-  assert.ok(sandbox.window.__mdsSniperBootstrapped, 'Userscript should bootstrap on supported page');
 });
 
-test('extension bundle: valid MV3 manifest.json, content.js, popup.html, and valid PNG icons', () => {
+test('extension bundle: valid MV3 manifest.json with run_at document_start, content.js, popup.html, and valid PNG icons', () => {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.action?.default_popup, 'popup.html');
   assert.ok(Array.isArray(manifest.content_scripts) && manifest.content_scripts.length >= 1);
   assert.ok(manifest.content_scripts[0].js.includes('content.js'));
+  assert.equal(manifest.content_scripts[0].run_at, 'document_start');
 
   const extDir = path.dirname(MANIFEST_PATH);
   assert.equal(fs.existsSync(path.join(extDir, 'content.js')), true);

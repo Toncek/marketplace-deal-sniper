@@ -15,6 +15,8 @@ function createMockElement({
   matchesSelectors = [],
   children = [],
   parentElement = null,
+  disabled = false,
+  onClick = null,
 } = {}) {
   const el = {
     tagName: tagName.toUpperCase(),
@@ -23,6 +25,10 @@ function createMockElement({
     textContent: textContent || innerText,
     children,
     parentElement,
+    disabled,
+    click() {
+      if (typeof onClick === 'function') onClick(this);
+    },
     getAttribute(name) {
       return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null;
     },
@@ -397,4 +403,181 @@ test('genericClassifiedsAdapter: matches Kaidee/Carousell/eBay hosts and parses 
   assert.equal(parsed.isSold, false);
   assert.equal(parsed.sellerName, 'CameraSeller');
   assert.ok(parsed.specs.some(([k, v]) => k === 'Brand' && v === 'Sony'));
+});
+
+test('shopeeAdapter: parseSearchApiPayload normalizes 100000x micro-units, bait ranges, soldCount, rating, and variations', () => {
+  const payload = {
+    data: {
+      items: [
+        {
+          item_basic: {
+            shopid: 111,
+            itemid: 222,
+            name: 'RTX 4060 8GB Gaming GPU',
+            price: 189000000,
+            price_min: 189000000,
+            price_max: 949000000,
+            historical_sold: 120,
+            item_rating: { rating_star: 4.85 },
+            shop_location: 'Bangkok',
+            is_official_shop: true,
+            shopee_verified: true,
+            cb_option: 0,
+            tier_variations: [
+              { name: 'Model', options: ['GTX 1060 3GB', 'GTX 1660', 'RTX 4060 8GB OC'] },
+            ],
+          },
+        },
+        {
+          shopid: 333,
+          itemid: 444,
+          name: 'USB Cable',
+          price: 450000000,
+          price_min: 450000000,
+          price_max: 450000000,
+          sold: 15,
+          item_rating: { rating_star: 4.5 },
+          cb_option: 1,
+          tier_variations: [],
+        },
+      ],
+    },
+  };
+
+  const parsed = shopeeAdapter.parseSearchApiPayload(payload, 'https://shopee.co.th');
+  assert.equal(parsed.length, 2);
+
+  const bait = parsed[0];
+  assert.equal(bait.id, '111_222');
+  assert.equal(bait.priceValue, 1890);
+  assert.equal(bait.priceMin, 1890);
+  assert.equal(bait.priceMax, 9490);
+  assert.equal(bait.isBaitRange, true);
+  assert.equal(bait.soldCount, 120);
+  assert.equal(bait.rating, 4.85);
+  assert.equal(bait.hasVariations, true);
+  assert.equal(bait.isOfficialMall, true);
+  assert.equal(bait.isPreferredSeller, true);
+  assert.equal(bait.isOverseas, false);
+  assert.deepEqual(bait.tierVariations[0].options, ['GTX 1060 3GB', 'GTX 1660', 'RTX 4060 8GB OC']);
+
+  const clean = parsed[1];
+  assert.equal(clean.id, '333_444');
+  assert.equal(clean.priceValue, 4500);
+  assert.equal(clean.priceMin, 4500);
+  assert.equal(clean.priceMax, 4500);
+  assert.equal(clean.isBaitRange, false);
+  assert.equal(clean.soldCount, 15);
+  assert.equal(clean.rating, 4.5);
+  assert.equal(clean.hasVariations, false);
+  assert.equal(clean.isOverseas, true);
+});
+
+test('shopeeAdapter: parsePdpApiPayload extracts normalized models[] with modelId, name, price, and stock', () => {
+  const pdpJson = {
+    data: {
+      item: {
+        shopid: 111,
+        itemid: 222,
+        title: 'RTX 4060 8GB Gaming GPU',
+        description: 'Official warranty 3 years',
+        brand: 'ASUS',
+        shop_location: 'Nonthaburi',
+        is_official_shop: true,
+        historical_sold: 45,
+        item_rating: { rating_star: 4.9 },
+        tier_variations: [
+          { name: 'Edition', options: ['GTX 1060 3GB', 'RTX 4060 8GB OC'] },
+        ],
+        models: [
+          { modelid: 1001, name: 'GTX 1060 3GB', price: 189000000, stock: 5 },
+          { modelid: 1002, price: 949000000, normal_stock: 2, extinfo: { tier_index: [1] } },
+        ],
+      },
+    },
+  };
+
+  const pdp = shopeeAdapter.parsePdpApiPayload(pdpJson, 'https://shopee.co.th/product/111/222');
+  assert.ok(pdp);
+  assert.equal(pdp.id, '111_222');
+  assert.equal(pdp.priceAmount, 1890);
+  assert.equal(pdp.priceMax, 9490);
+  assert.equal(pdp.isBaitRange, true);
+  assert.equal(pdp.isSold, false);
+  assert.equal(pdp.soldCount, 45);
+  assert.equal(pdp.rating, 4.9);
+  assert.equal(pdp.isOfficialMall, true);
+  assert.deepEqual(pdp.models, [
+    { modelId: 1001, name: 'GTX 1060 3GB', price: 1890, stock: 5 },
+    { modelId: 1002, name: 'RTX 4060 8GB OC', price: 9490, stock: 2 },
+  ]);
+});
+
+test('goToNextPage(): returns true and clicks enabled Next button, or false when disabled/missing across Shopee, Lazada, AliExpress', () => {
+  const cases = [
+    {
+      name: 'shopeeAdapter',
+      adapter: shopeeAdapter,
+      origin: 'https://shopee.co.th',
+      enabledSel: 'button.shopee-icon-button--right',
+      disabledCls: 'shopee-button-solid--disabled',
+    },
+    {
+      name: 'lazadaAdapter',
+      adapter: lazadaAdapter,
+      origin: 'https://www.lazada.co.th',
+      enabledSel: '[title="Next Page"]',
+      disabledCls: 'ant-pagination-disabled',
+    },
+    {
+      name: 'aliexpressAdapter',
+      adapter: aliexpressAdapter,
+      origin: 'https://www.aliexpress.com',
+      enabledSel: 'button[aria-label*="next" i]',
+      disabledCls: 'comet-pagination-disabled',
+    },
+  ];
+
+  for (const tc of cases) {
+    let clicked = false;
+    const enabledBtn = createMockElement({
+      tagName: 'BUTTON',
+      matchesSelectors: [tc.enabledSel],
+      onClick: () => {
+        clicked = true;
+      },
+    });
+    const enabledDoc = createMockDoc({
+      origin: tc.origin,
+      pathname: '/search',
+      body: createMockElement({ tagName: 'BODY', children: [enabledBtn] }),
+    });
+    assert.equal(tc.adapter.goToNextPage(enabledDoc), true, `${tc.name} should return true on enabled Next`);
+    assert.equal(clicked, true, `${tc.name} should click enabled Next`);
+
+    let disabledClicked = false;
+    const disabledBtn = createMockElement({
+      tagName: 'BUTTON',
+      attrs: { 'aria-disabled': 'true', class: tc.disabledCls },
+      disabled: true,
+      matchesSelectors: [tc.enabledSel],
+      onClick: () => {
+        disabledClicked = true;
+      },
+    });
+    const disabledDoc = createMockDoc({
+      origin: tc.origin,
+      pathname: '/search',
+      body: createMockElement({ tagName: 'BODY', children: [disabledBtn] }),
+    });
+    assert.equal(tc.adapter.goToNextPage(disabledDoc), false, `${tc.name} should return false on disabled Next`);
+    assert.equal(disabledClicked, false, `${tc.name} must not click disabled Next`);
+
+    const missingDoc = createMockDoc({
+      origin: tc.origin,
+      pathname: '/search',
+      body: createMockElement({ tagName: 'BODY', children: [] }),
+    });
+    assert.equal(tc.adapter.goToNextPage(missingDoc), false, `${tc.name} should return false when Next is missing`);
+  }
 });

@@ -6,6 +6,9 @@ import {
     loadEnrichCache,
     saveEnrichCache,
     hydrateFromExtensionStorage,
+    watchEnrichCache,
+    loadPoolSnapshot,
+    savePoolSnapshot,
 } from './core/storage.js';
 import {
     evaluateCandidate,
@@ -18,10 +21,12 @@ import * as scorerModule from './core/scorer.js';
 import { matchCatalogItem } from './core/matcher.js';
 import { resolveEffectivePrice } from './core/pricing.js';
 import { compileUserPattern, computeTrimmedMedian } from './core/rules.js';
+import { formatEnum } from './core/text.js';
 import { createPanel } from './ui/panel.js';
 import { createModal } from './ui/modal.js';
 
 const BADGE_CLASS = 'mds-card-badge';
+const BANNER_ID = 'mds-pdp-banner';
 
 function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -35,9 +40,8 @@ function buildEffectiveProfile(state) {
     const base = getProfile(state.profileId, state);
     if (!base || state.profileId === 'custom') return base;
 
-    const incRaw = String(state.extraInclude || '').trim();
     const excRaw = String(state.extraExclude || '').trim();
-    if (!incRaw && !excRaw) return base;
+    if (!excRaw) return base;
 
     const copy = {
         ...base,
@@ -46,28 +50,9 @@ function buildEffectiveProfile(state) {
         catalog: Array.isArray(base.catalog) ? [...base.catalog] : undefined,
     };
 
-    if (excRaw) {
-        const compiledExc = compileUserPattern(excRaw);
-        if (compiledExc && compiledExc.regex) {
-            copy.rejectionRules.push({ reason: 'extra-exclude', re: compiledExc.regex });
-        }
-    }
-
-    if (incRaw) {
-        const compiledInc = compileUserPattern(incRaw);
-        if (compiledInc && compiledInc.regex) {
-            const extraItem = {
-                id: 'extra_include_override',
-                name: incRaw,
-                tier: 1,
-                specScore: 75,
-                fairPrice: null,
-                patterns: [compiledInc.regex],
-            };
-            if (Array.isArray(copy.models)) copy.models.push(extraItem);
-            else if (Array.isArray(copy.catalog)) copy.catalog.push(extraItem);
-            else copy.catalog = [extraItem];
-        }
+    const compiledExc = compileUserPattern(excRaw);
+    if (compiledExc && compiledExc.regex) {
+        copy.rejectionRules.push({ reason: 'extra-exclude', re: compiledExc.regex });
     }
 
     return copy;
@@ -98,6 +83,11 @@ function buildCandidate(snap, enrichCache) {
         rating: cached?.rating ?? snap.rating ?? null,
         ratingCount: cached?.ratingCount ?? snap.ratingCount ?? null,
         soldCount: cached?.soldCount ?? snap.soldCount ?? null,
+        models: Array.isArray(cached?.models) && cached.models.length > 0 ? cached.models : (snap.models ?? null),
+        tierVariations: Array.isArray(cached?.tierVariations) && cached.tierVariations.length > 0
+            ? cached.tierVariations
+            : (snap.tierVariations ?? null),
+        needsOptionCheck: Boolean(cached?.needsOptionCheck ?? snap.needsOptionCheck),
         enriched: isEnriched,
     };
 }
@@ -203,7 +193,26 @@ function updateLiveDomCards(adapter, matches, killed, state) {
             const disc = match.discountPct != null
                 ? ` (${match.discountPct >= 0 ? '-' : '+'}${Math.abs(Math.round(match.discountPct * 100))}%)`
                 : '';
-            badge.textContent = `★${Math.round(match.score || 0)} ${match.tier}${disc}`;
+
+            if (match.matchedVariantName) {
+                const variant = match.matchedVariantName;
+                const modelName = match.model?.name || match.match?.name || '';
+                const priceStr = match.price != null
+                    ? `฿${Math.round(match.price).toLocaleString('en-US')}`
+                    : 'N/A';
+                const baitPart = (match.isBaitCard && match.cheapestOverallPrice != null)
+                    ? ` (card ฿${Math.round(match.cheapestOverallPrice).toLocaleString('en-US')})`
+                    : '';
+                const optLabel = (!modelName || variant.toLowerCase().includes(modelName.toLowerCase()))
+                    ? variant
+                    : `${modelName} · ${variant}`;
+                badge.textContent = `★${Math.round(match.score || 0)} • Real ${optLabel}: ${priceStr}${baitPart}`;
+            } else if (match.needsOptionCheck) {
+                badge.textContent = `★${Math.round(match.score || 0)} ${match.tier} • 🔍 Check Options`;
+            } else {
+                badge.textContent = `★${Math.round(match.score || 0)} ${match.tier}${disc}`;
+            }
+
             Object.assign(badge.style, getTierBadgeStyle(match.tier));
             if (!existingBadge) tile.appendChild(badge);
         } else {
@@ -227,14 +236,91 @@ export function initMarketplaceDealSniper() {
 
     if (window.__mdsSniperBootstrapped) return window.__mdsSniperBootstrapped;
 
-    let state = loadState();
+    const state = loadState();
+    if (!state.hidePageNonMatchesExplicit && typeof adapter.defaultHideNonMatches === 'boolean') {
+        state.hidePageNonMatches = adapter.defaultHideNonMatches;
+    }
     let enrichCache = loadEnrichCache();
     const collectedPool = new Map();
     let hasRunStep3 = false;
     let lastMatches = [];
     let lastKilled = [];
     let stopSignal = false;
+    let isCollectingPages = false;
     let lastHref = window.location.href;
+    let liveUpdateTimer = null;
+    let pendingBannerPdp = null;
+    let autoCloseScheduled = false;
+    let domReadyInitialized = false;
+
+    function isFeedPage(pathname = window.location.pathname) {
+        return typeof adapter.isFeedPage !== 'function' || adapter.isFeedPage(pathname);
+    }
+
+    function getPoolKey(loc = window.location) {
+        const params = new URLSearchParams(loc?.search || '');
+        params.delete('page');
+        params.sort();
+        return `${adapter.id}:${loc?.pathname || '/'}:${params.toString()}`;
+    }
+
+    let activePoolKey = getPoolKey();
+
+    function restorePoolFromSnapshot(poolKey) {
+        if (!isFeedPage()) return;
+        const entries = loadPoolSnapshot(poolKey);
+        if (!Array.isArray(entries)) return;
+        for (const entry of entries) {
+            if (Array.isArray(entry) && entry.length >= 2) {
+                const [id, snap] = entry;
+                if (id && snap && typeof snap === 'object' && !collectedPool.has(id)) {
+                    collectedPool.set(id, snap);
+                }
+            } else if (entry && typeof entry === 'object' && entry.id && !collectedPool.has(entry.id)) {
+                collectedPool.set(entry.id, entry);
+            }
+        }
+    }
+
+    function persistPoolSnapshot() {
+        if (!isFeedPage()) return;
+        savePoolSnapshot(activePoolKey, Array.from(collectedPool.entries()));
+    }
+
+    function mergeSearchItemsIntoPool(items) {
+        if (!Array.isArray(items) || items.length === 0) return 0;
+        let changed = 0;
+        for (const item of items) {
+            if (!item || !item.id) continue;
+            const existing = collectedPool.get(item.id);
+            const priceStr = item.price || (item.priceMin != null
+                ? (item.priceMax != null && item.priceMax > item.priceMin
+                    ? `฿${item.priceMin} - ฿${item.priceMax}`
+                    : `฿${item.priceMin}`)
+                : (item.priceValue != null ? `฿${item.priceValue}` : 'N/A'));
+            const hasRange = item.priceMin != null && item.priceMax != null && item.priceMin < item.priceMax;
+            const needsOptionCheck = Boolean(item.needsOptionCheck || hasRange || item.hasVariations);
+            if (!existing) {
+                collectedPool.set(item.id, {
+                    ...item,
+                    price: priceStr,
+                    needsOptionCheck,
+                    orderSeen: collectedPool.size,
+                });
+                changed++;
+            } else {
+                collectedPool.set(item.id, {
+                    ...existing,
+                    ...item,
+                    price: item.priceValue != null ? priceStr : (existing.price || priceStr),
+                    needsOptionCheck: Boolean(existing.needsOptionCheck || needsOptionCheck),
+                    orderSeen: existing.orderSeen,
+                });
+                changed++;
+            }
+        }
+        return changed;
+    }
 
     function getCounts() {
         let verified = 0;
@@ -249,40 +335,322 @@ export function initMarketplaceDealSniper() {
     }
 
     function refreshPanelCounts(note = '') {
+        if (!domReadyInitialized) return;
         panel.updateStats({ ...getCounts(), note });
+    }
+
+    function evaluateCurrentPool() {
+        const profile = buildEffectiveProfile(state);
+        const snaps = Array.from(collectedPool.values());
+        const result = typeof scorerModule.evaluatePool === 'function'
+            ? scorerModule.evaluatePool(snaps, enrichCache, profile, state, adapter)
+            : evaluatePoolFallback(snaps, enrichCache, profile, state, adapter);
+
+        const matches = Array.isArray(result?.ranked)
+            ? result.ranked
+            : (Array.isArray(result?.matches)
+                ? result.matches
+                : (Array.isArray(result) ? result.filter((e) => !e.rejected) : []));
+        const killed = Array.isArray(result?.rejectedLog)
+            ? result.rejectedLog
+            : (Array.isArray(result?.killed)
+                ? result.killed
+                : (Array.isArray(result) ? result.filter((e) => e.rejected) : []));
+
+        return { profile, matches, killed };
+    }
+
+    function scheduleLiveUpdate(note = '') {
+        if (liveUpdateTimer) clearTimeout(liveUpdateTimer);
+        liveUpdateTimer = setTimeout(() => {
+            liveUpdateTimer = null;
+            if (!document.body || !isFeedPage()) return;
+            adapter.harvestVisibleCards(collectedPool, document);
+            const { profile, matches, killed } = evaluateCurrentPool();
+            lastMatches = matches;
+            lastKilled = killed;
+            updateLiveDomCards(adapter, matches, killed, state);
+            refreshPanelCounts(note);
+            if (modal.isOpen()) {
+                const counts = getCounts();
+                modal.update({
+                    matches,
+                    killed,
+                    poolSize: counts.pool,
+                    verifiedCount: counts.verified,
+                    profile,
+                    adapter,
+                });
+            }
+        }, 250);
+    }
+
+    function renderPdpBanner(pdp, ev) {
+        if (!document.body) {
+            pendingBannerPdp = pdp;
+            return;
+        }
+        pendingBannerPdp = null;
+
+        const existing = document.getElementById(BANNER_ID);
+        if (existing) existing.remove();
+
+        const banner = document.createElement('div');
+        banner.id = BANNER_ID;
+
+        let bg = '#14532d';
+        let fg = '#dcfce7';
+        let border = '#4ade80';
+        let message = '';
+
+        if (ev.rejectReason === 'bait-options-no-match') {
+            bg = '#7f1d1d';
+            fg = '#fee2e2';
+            border = '#f87171';
+            message = `❌ BAIT LISTING: No matching in-stock option (available: ${ev.availableSummary || 'none'})`;
+        } else if (!ev.rejected) {
+            const modelName = ev.model?.name || ev.match?.name || ev.title || 'Match';
+            const priceStr = ev.price != null ? `฿${Math.round(ev.price).toLocaleString('en-US')}` : 'N/A';
+            const variantPart = ev.matchedVariantName ? ` (${ev.matchedVariantName})` : '';
+            const baitPart = ev.isBaitCard
+                ? (ev.cheapestOverallPrice != null
+                    ? ` ⚠️ Card showed bait ฿${Math.round(ev.cheapestOverallPrice).toLocaleString('en-US')}`
+                    : ' ⚠️ Card showed bait')
+                : '';
+            message = `✅ Real ${modelName}: ${priceStr}${variantPart}${baitPart}`;
+            if (ev.isBaitCard) {
+                border = '#facc15';
+            }
+        } else {
+            bg = '#78350f';
+            fg = '#fef3c7';
+            border = '#fbbf24';
+            const avail = ev.availableSummary ? ` (available: ${ev.availableSummary})` : '';
+            message = `⚠️ Filtered: ${formatEnum(ev.rejectReason || 'rejected')}${avail}`;
+        }
+
+        Object.assign(banner.style, {
+            position: 'fixed',
+            top: '8px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: '2147483644',
+            maxWidth: 'calc(100vw - 32px)',
+            padding: '8px 14px',
+            borderRadius: '999px',
+            background: bg,
+            color: fg,
+            border: `1px solid ${border}`,
+            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+            fontSize: '12.5px',
+            fontWeight: '700',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            boxShadow: '0 10px 28px rgba(2, 6, 23, 0.55)',
+        });
+
+        const textSpan = document.createElement('span');
+        textSpan.textContent = message;
+        banner.appendChild(textSpan);
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.textContent = '✕';
+        Object.assign(closeBtn.style, {
+            background: 'transparent',
+            border: 'none',
+            color: fg,
+            fontWeight: '700',
+            cursor: 'pointer',
+            fontSize: '13px',
+            padding: '0 2px',
+        });
+        closeBtn.addEventListener('click', () => banner.remove());
+        banner.appendChild(closeBtn);
+
+        if (typeof document.body.prepend === 'function') {
+            document.body.prepend(banner);
+        } else {
+            document.body.appendChild(banner);
+        }
+    }
+
+    function processPdpRecord(pdp) {
+        if (!pdp || !pdp.id) return null;
+        const models = Array.isArray(pdp.models) ? pdp.models : [];
+        const tierVariations = Array.isArray(pdp.tierVariations) ? pdp.tierVariations : [];
+        const hasContent = Boolean(
+            pdp.title || pdp.description || pdp.priceAmount != null || models.length > 0
+        );
+        const record = {
+            ...pdp,
+            status: pdp.status || (hasContent ? 'ok' : 'empty'),
+            models,
+            tierVariations,
+            description: pdp.description || '',
+            priceAmount: pdp.priceAmount ?? null,
+            priceMax: pdp.priceMax ?? pdp.priceAmount ?? null,
+            isSold: Boolean(pdp.isSold),
+            needsOptionCheck: false,
+            cachedAt: Date.now(),
+        };
+
+        enrichCache[pdp.id] = record;
+        enrichCache = saveEnrichCache(enrichCache);
+
+        const existingSnap = collectedPool.get(pdp.id) || {};
+        collectedPool.set(pdp.id, {
+            ...existingSnap,
+            id: pdp.id,
+            url: pdp.url || window.location.href,
+            title: pdp.title || existingSnap.title || `Listing ${pdp.id}`,
+            price: pdp.price || existingSnap.price || (pdp.priceAmount != null ? `฿${pdp.priceAmount}` : 'N/A'),
+            priceValue: pdp.priceAmount ?? existingSnap.priceValue ?? null,
+            priceMax: pdp.priceMax ?? existingSnap.priceMax ?? null,
+            location: pdp.location || existingSnap.location || '',
+            description: pdp.description || existingSnap.description || '',
+            models,
+            tierVariations,
+            needsOptionCheck: false,
+            orderSeen: existingSnap.orderSeen ?? collectedPool.size,
+        });
+
+        const profile = buildEffectiveProfile(state);
+        const cap = { supportsBackgroundFetch: Boolean(adapter.supportsBackgroundFetch) };
+        const ev = evaluateCandidate(collectedPool.get(pdp.id), record, profile, state, cap);
+
+        if (!isFeedPage()) {
+            renderPdpBanner(record, ev);
+            if (
+                state.autoCloseVerifiedTabs &&
+                typeof window.opener !== 'undefined' &&
+                window.opener &&
+                !autoCloseScheduled &&
+                record.status === 'ok'
+            ) {
+                autoCloseScheduled = true;
+                setTimeout(() => {
+                    try { window.close(); } catch {}
+                }, 1200);
+            }
+        }
+
+        refreshPanelCounts('Verified PDP');
+        return record;
+    }
+
+    function onSearchItems(items) {
+        const changed = mergeSearchItemsIntoPool(items);
+        if (changed > 0) {
+            persistPoolSnapshot();
+            scheduleLiveUpdate();
+        }
+    }
+
+    function onPdpData(pdp) {
+        processPdpRecord(pdp);
+    }
+
+    // Install passive network hook IMMEDIATELY at document-start before DOMContentLoaded
+    if (typeof adapter.installNetworkHook === 'function') {
+        adapter.installNetworkHook(onSearchItems, onPdpData);
+    }
+
+    function openListingTab(url) {
+        if (!url) return false;
+        if (typeof GM_openInTab === 'function') {
+            GM_openInTab(url, { active: false, insert: true });
+            return true;
+        }
+        window.open(url, '_blank', 'noopener');
+        return true;
     }
 
     async function runStep1Collect() {
         if (!adapter.isActivePage(window.location.pathname)) return;
         stopSignal = false;
         panel.setBusy(true);
-        const totalSec = Math.max(1, Number(state.scrollSec) || 25);
         const target = adapter.getScrollTarget(document, window);
 
         try {
             adapter.harvestVisibleCards(collectedPool, document);
-            if (typeof adapter.isFeedPage === 'function' && !adapter.isFeedPage(window.location.pathname)) {
+            if (!isFeedPage()) {
                 if (typeof adapter.parseCurrentPdp === 'function') {
-                    const pdp = adapter.parseCurrentPdp(document);
-                    if (pdp && pdp.id) {
-                        collectedPool.set(pdp.id, {
-                            id: pdp.id,
-                            url: pdp.url,
-                            title: pdp.title || `Listing ${pdp.id}`,
-                            price: pdp.price || 'N/A',
-                            priceValue: pdp.priceAmount ?? null,
-                            location: pdp.location || '',
-                            description: pdp.description || '',
-                            orderSeen: collectedPool.size,
-                        });
-                        enrichCache[pdp.id] = { ...pdp, cachedAt: Date.now() };
-                        saveEnrichCache(enrichCache);
-                    }
+                    processPdpRecord(adapter.parseCurrentPdp(document));
                 }
                 refreshPanelCounts('Harvested active PDP');
                 return;
             }
 
+            if (adapter.paginationMode === 'paged') {
+                isCollectingPages = true;
+                const maxPages = Math.max(1, Math.min(25, Number(state.maxPages) || 5));
+
+                for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+                    if (stopSignal) break;
+
+                    // Scroll smoothly down current page to trigger lazy-rendered cards
+                    for (let s = 0; s < 4; s++) {
+                        if (stopSignal) break;
+                        const stepPx = Math.round((window.innerHeight || 800) * 0.85);
+                        if (target === window) {
+                            window.scrollBy(0, stepPx);
+                        } else if (target && typeof target.scrollTop === 'number') {
+                            target.scrollTop += stepPx;
+                        }
+                        adapter.harvestVisibleCards(collectedPool, document);
+                        await sleep(350);
+                    }
+
+                    adapter.harvestVisibleCards(collectedPool, document);
+                    persistPoolSnapshot();
+
+                    if (state.hidePageNonMatches) {
+                        const { matches, killed } = evaluateCurrentPool();
+                        lastMatches = matches;
+                        lastKilled = killed;
+                        updateLiveDomCards(adapter, matches, killed, state);
+                    }
+
+                    refreshPanelCounts(`Collected page ${pageIdx + 1}/${maxPages}`);
+                    if (pageIdx + 1 >= maxPages || stopSignal) break;
+
+                    const prevPage = typeof adapter.getCurrentPageNumber === 'function'
+                        ? adapter.getCurrentPageNumber(document, window)
+                        : (pageIdx + 1);
+                    const prevHref = window.location.href;
+
+                    const moved = typeof adapter.goToNextPage === 'function'
+                        ? adapter.goToNextPage(document)
+                        : false;
+                    if (!moved) break;
+
+                    const waitMs = 1600 + Math.random() * 1000;
+                    const startWait = Date.now();
+                    let pageChanged = false;
+                    while (!stopSignal && (Date.now() - startWait) < waitMs + 2000) {
+                        await sleep(250);
+                        const curPage = typeof adapter.getCurrentPageNumber === 'function'
+                            ? adapter.getCurrentPageNumber(document, window)
+                            : prevPage;
+                        if (curPage !== prevPage || window.location.href !== prevHref) {
+                            pageChanged = true;
+                        }
+                        if (pageChanged && (Date.now() - startWait) >= waitMs) {
+                            break;
+                        }
+                    }
+                    if (!pageChanged && !stopSignal) break;
+                }
+
+                adapter.harvestVisibleCards(collectedPool, document);
+                persistPoolSnapshot();
+                refreshPanelCounts('Paged collect complete');
+                return;
+            }
+
+            const totalSec = Math.max(1, Number(state.scrollSec) || 25);
             const steps = Math.max(1, Math.ceil((totalSec * 1000) / 800));
             for (let i = 0; i < steps; i++) {
                 if (stopSignal) break;
@@ -297,8 +665,10 @@ export function initMarketplaceDealSniper() {
                 await sleep(800);
             }
             adapter.harvestVisibleCards(collectedPool, document);
+            persistPoolSnapshot();
             refreshPanelCounts('Collect complete');
         } finally {
+            isCollectingPages = false;
             panel.setBusy(false);
         }
     }
@@ -338,6 +708,42 @@ export function initMarketplaceDealSniper() {
         return [...direct, ...mystery].slice(0, maxReads).map((x) => x.snap);
     }
 
+    function pickOptionVerifyTargets(limit = 3) {
+        const { matches, killed } = evaluateCurrentPool();
+        const isUnverified = (entry) => {
+            if (!entry?.id || !entry?.url) return false;
+            return enrichCache[entry.id]?.status !== 'ok';
+        };
+
+        const picked = [];
+        const seenIds = new Set();
+        const pushUnique = (entry) => {
+            if (picked.length >= limit || !entry?.id || seenIds.has(entry.id)) return;
+            seenIds.add(entry.id);
+            picked.push(entry);
+        };
+
+        for (const m of matches) {
+            if (isUnverified(m) && (m.needsOptionCheck || m.isBaitCard || m.candidate?.needsOptionCheck)) {
+                pushUnique(m);
+            }
+        }
+        for (const m of matches) {
+            if (isUnverified(m)) pushUnique(m);
+        }
+        for (const k of killed) {
+            if (
+                isUnverified(k) &&
+                k.match &&
+                (k.rejectReason === 'below-min-price' || k.rejectReason === 'sku-bait-range') &&
+                (k.candidate?.needsOptionCheck || k.candidate?.isBaitRange)
+            ) {
+                pushUnique(k);
+            }
+        }
+        return picked;
+    }
+
     async function runStep2Verify() {
         stopSignal = false;
         panel.setBusy(true);
@@ -346,28 +752,27 @@ export function initMarketplaceDealSniper() {
         try {
             if (!adapter.supportsBackgroundFetch) {
                 adapter.harvestVisibleCards(collectedPool, document);
-                if (
-                    typeof adapter.parseCurrentPdp === 'function' &&
-                    typeof adapter.isFeedPage === 'function' &&
-                    !adapter.isFeedPage(window.location.pathname)
-                ) {
-                    const pdp = adapter.parseCurrentPdp(document);
-                    if (pdp && pdp.id) {
-                        collectedPool.set(pdp.id, {
-                            ...(collectedPool.get(pdp.id) || {}),
-                            id: pdp.id,
-                            url: pdp.url,
-                            title: pdp.title || `Listing ${pdp.id}`,
-                            price: pdp.price || 'N/A',
-                            priceValue: pdp.priceAmount ?? null,
-                            location: pdp.location || '',
-                            description: pdp.description || '',
-                        });
-                        enrichCache[pdp.id] = { ...pdp, cachedAt: Date.now() };
-                        saveEnrichCache(enrichCache);
+                if (typeof adapter.parseCurrentPdp === 'function' && !isFeedPage()) {
+                    const rec = processPdpRecord(adapter.parseCurrentPdp(document));
+                    if (rec) {
                         refreshPanelCounts('Parsed active PDP');
                         return;
                     }
+                }
+                if (adapter.supportsOptionVerification) {
+                    const targets = pickOptionVerifyTargets(3);
+                    if (targets.length === 0) {
+                        refreshPanelCounts('All matching candidates already verified');
+                        return;
+                    }
+                    let opened = 0;
+                    for (const entry of targets) {
+                        if (stopSignal) break;
+                        if (openListingTab(entry.url)) opened++;
+                        await sleep(300);
+                    }
+                    refreshPanelCounts(`Opened ${opened} tab(s) — watching live SKU updates...`);
+                    return;
                 }
                 refreshPanelCounts('Passive harvest complete');
                 return;
@@ -415,19 +820,8 @@ export function initMarketplaceDealSniper() {
 
     function runStep3Evaluate(openDashboard = true) {
         adapter.harvestVisibleCards(collectedPool, document);
-        const profile = buildEffectiveProfile(state);
-        const snaps = Array.from(collectedPool.values());
-
-        const result = typeof scorerModule.evaluatePool === 'function'
-            ? scorerModule.evaluatePool(snaps, enrichCache, profile, state, adapter)
-            : evaluatePoolFallback(snaps, enrichCache, profile, state, adapter);
-
-        const matches = Array.isArray(result?.matches)
-            ? result.matches
-            : (Array.isArray(result) ? result.filter((e) => !e.rejected) : []);
-        const killed = Array.isArray(result?.killed)
-            ? result.killed
-            : (Array.isArray(result) ? result.filter((e) => e.rejected) : []);
+        persistPoolSnapshot();
+        const { profile, matches, killed } = evaluateCurrentPool();
 
         lastMatches = matches;
         lastKilled = killed;
@@ -466,12 +860,14 @@ export function initMarketplaceDealSniper() {
         state,
         adapter,
         saveState: (s) => {
-            state = saveState(s);
+            const saved = saveState(s);
+            Object.assign(state, saved);
         },
         getCounts,
         onResetPool: () => {
             stopSignal = true;
             collectedPool.clear();
+            savePoolSnapshot(activePoolKey, []);
             lastMatches = [];
             lastKilled = [];
             hasRunStep3 = false;
@@ -493,7 +889,8 @@ export function initMarketplaceDealSniper() {
     const modal = createModal({
         state,
         saveState: (s) => {
-            state = saveState(s);
+            const saved = saveState(s);
+            Object.assign(state, saved);
         },
         onClearCache: () => {
             enrichCache = {};
@@ -506,13 +903,19 @@ export function initMarketplaceDealSniper() {
                 state.dismissedIds = Array.isArray(state.dismissedIds) ? state.dismissedIds : [];
                 if (!state.dismissedIds.includes(entry.id)) {
                     state.dismissedIds.push(entry.id);
-                    state = saveState(state);
+                    Object.assign(state, saveState(state));
                 }
             }
             if (hasRunStep3) runStep3Evaluate(true);
         },
         onVerifyOne: async (entry) => {
-            if (!adapter.supportsBackgroundFetch || !entry?.id) return;
+            if (!entry?.id) return;
+            if (!adapter.supportsBackgroundFetch && adapter.supportsOptionVerification) {
+                openListingTab(entry.url);
+                refreshPanelCounts('Opened tab for SKU verification');
+                return;
+            }
+            if (!adapter.supportsBackgroundFetch) return;
             const res = await adapter.fetchListing({ id: entry.id, url: entry.url });
             if (res && (res.status === 'ok' || res.status === 'empty')) {
                 enrichCache[entry.id] = { ...res, cachedAt: Date.now() };
@@ -534,63 +937,153 @@ export function initMarketplaceDealSniper() {
         panel.setVisible(true);
     }
 
+    function checkActivePdpAndRender() {
+        if (isFeedPage() || typeof adapter.parseCurrentPdp !== 'function') return;
+        const pdp = adapter.parseCurrentPdp(document);
+        if (pdp && pdp.id) {
+            processPdpRecord(pdp);
+        }
+    }
+
     function handleRouteChange() {
         if (window.location.href === lastHref) return;
         lastHref = window.location.href;
-        stopSignal = true;
+
+        const nextPoolKey = getPoolKey();
+        const sameFeedPool = isFeedPage() && nextPoolKey === activePoolKey;
+        if (!isCollectingPages || !sameFeedPool) {
+            stopSignal = true;
+        }
+        if (isFeedPage() && !sameFeedPool) {
+            activePoolKey = nextPoolKey;
+            collectedPool.clear();
+            restorePoolFromSnapshot(activePoolKey);
+            lastMatches = [];
+            lastKilled = [];
+            hasRunStep3 = false;
+        }
         syncRouteState();
+        if (!isFeedPage()) {
+            setTimeout(checkActivePdpAndRender, 800);
+        }
     }
 
-    // Hook SPA navigation
-    const origPushState = window.history.pushState;
-    window.history.pushState = function (...args) {
-        const ret = origPushState.apply(this, args);
-        handleRouteChange();
-        return ret;
-    };
-    const origReplaceState = window.history.replaceState;
-    window.history.replaceState = function (...args) {
-        const ret = origReplaceState.apply(this, args);
-        handleRouteChange();
-        return ret;
-    };
-    window.addEventListener('popstate', handleRouteChange);
-
-    // Debounced passive scroll harvest
-    let scrollTimer = null;
-    window.addEventListener('scroll', () => {
-        if (!adapter.isActivePage(window.location.pathname)) return;
-        if (scrollTimer) clearTimeout(scrollTimer);
-        scrollTimer = setTimeout(() => {
-            const added = adapter.harvestVisibleCards(collectedPool, document);
-            if (added > 0) refreshPanelCounts();
-        }, 450);
-    }, { passive: true });
-
-    // 2.5s mount recovery interval (resists React/Comet full-body re-renders)
-    setInterval(() => {
-        if (adapter.isActivePage(window.location.pathname)) {
-            if (!document.getElementById('mds-sniper-panel')) {
-                panel.mount();
-                panel.updateAdapterContext(adapter, window.location.pathname);
-                panel.setVisible(true);
-                refreshPanelCounts();
+    function whenBodyReady(cb) {
+        if (document.body) {
+            cb();
+            return;
+        }
+        let done = false;
+        let observer = null;
+        const finish = () => {
+            if (done || !document.body) return;
+            done = true;
+            if (observer) {
+                try { observer.disconnect(); } catch {}
+                observer = null;
             }
-        } else if (panel.isVisible()) {
-            panel.setVisible(false);
+            cb();
+        };
+        if (typeof document.addEventListener === 'function') {
+            document.addEventListener('DOMContentLoaded', finish, { once: true });
         }
-    }, 2500);
+        if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+            observer = new MutationObserver(finish);
+            observer.observe(document.documentElement, { childList: true, subtree: true });
+        }
+    }
 
-    // Hydrate from extension storage if available, then mount
-    hydrateFromExtensionStorage(({ state: hydratedState, enrichCache: hydratedCache }) => {
-        if (hydratedState) state = hydratedState;
-        if (hydratedCache) enrichCache = hydratedCache;
-        if (!state.profileId || (!PROFILES[state.profileId] && state.profileId !== 'custom')) {
-            state.profileId = 'smartphones';
-        }
-        syncRouteState();
-        panel.syncFromState();
-        refreshPanelCounts();
+    whenBodyReady(() => {
+        domReadyInitialized = true;
+
+        // Hook SPA navigation
+        const origPushState = window.history.pushState;
+        window.history.pushState = function (...args) {
+            const ret = origPushState.apply(this, args);
+            handleRouteChange();
+            return ret;
+        };
+        const origReplaceState = window.history.replaceState;
+        window.history.replaceState = function (...args) {
+            const ret = origReplaceState.apply(this, args);
+            handleRouteChange();
+            return ret;
+        };
+        window.addEventListener('popstate', handleRouteChange);
+
+        // Debounced passive scroll harvest
+        let scrollTimer = null;
+        window.addEventListener('scroll', () => {
+            if (!adapter.isActivePage(window.location.pathname)) return;
+            if (scrollTimer) clearTimeout(scrollTimer);
+            scrollTimer = setTimeout(() => {
+                const added = adapter.harvestVisibleCards(collectedPool, document);
+                if (added > 0) {
+                    persistPoolSnapshot();
+                    refreshPanelCounts();
+                }
+            }, 450);
+        }, { passive: true });
+
+        // Watch cross-tab enrichCache writes so verified SKU prices update live in search tab
+        watchEnrichCache((updatedCache) => {
+            enrichCache = updatedCache && typeof updatedCache === 'object'
+                ? updatedCache
+                : loadEnrichCache();
+            if (!isFeedPage()) return;
+            const { profile, matches, killed } = evaluateCurrentPool();
+            lastMatches = matches;
+            lastKilled = killed;
+            updateLiveDomCards(adapter, matches, killed, state);
+            refreshPanelCounts('Live SKU updated');
+            if (modal.isOpen()) {
+                const counts = getCounts();
+                modal.update({
+                    matches,
+                    killed,
+                    poolSize: counts.pool,
+                    verifiedCount: counts.verified,
+                    profile,
+                    adapter,
+                });
+            }
+        });
+
+        // 2.5s mount recovery interval (resists React/Comet full-body re-renders)
+        setInterval(() => {
+            if (adapter.isActivePage(window.location.pathname)) {
+                if (!document.getElementById('mds-sniper-panel')) {
+                    panel.mount();
+                    panel.updateAdapterContext(adapter, window.location.pathname);
+                    panel.setVisible(true);
+                    refreshPanelCounts();
+                }
+            } else if (panel.isVisible()) {
+                panel.setVisible(false);
+            }
+        }, 2500);
+
+        restorePoolFromSnapshot(activePoolKey);
+
+        // Hydrate from extension storage if available, then mount
+        hydrateFromExtensionStorage(({ state: hydratedState, enrichCache: hydratedCache }) => {
+            if (hydratedState) Object.assign(state, hydratedState);
+            if (!state.hidePageNonMatchesExplicit && typeof adapter.defaultHideNonMatches === 'boolean') {
+                state.hidePageNonMatches = adapter.defaultHideNonMatches;
+            }
+            if (hydratedCache) enrichCache = hydratedCache;
+            if (!state.profileId || (!PROFILES[state.profileId] && state.profileId !== 'custom')) {
+                state.profileId = 'smartphones';
+            }
+            syncRouteState();
+            panel.syncFromState();
+            refreshPanelCounts();
+            if (pendingBannerPdp) {
+                processPdpRecord(pendingBannerPdp);
+            } else if (!isFeedPage()) {
+                checkActivePdpAndRender();
+            }
+        });
     });
 
     const api = {

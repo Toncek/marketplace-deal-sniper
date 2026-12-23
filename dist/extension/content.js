@@ -578,10 +578,76 @@ function parseCurrentPdp(doc = document) {
     };
 }
 
+function getLocationSearch(doc, win) {
+    if (doc && doc.location && typeof doc.location.search === 'string' && doc.location.search) {
+        return doc.location.search;
+    }
+    const href = (doc && doc.location && doc.location.href) || (win && win.location && win.location.href) || '';
+    if (href) {
+        try { return new URL(href).search; } catch {}
+    }
+    if (win && win.location && typeof win.location.search === 'string') {
+        return win.location.search;
+    }
+    return '';
+}
+
+function isPaginationDisabled(el) {
+    if (!el) return true;
+    if (el.disabled === true) return true;
+    if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('disabled') !== null) return true;
+        if (el.getAttribute('aria-disabled') === 'true') return true;
+        const cls = el.getAttribute('class') || '';
+        if (/\b(?:disabled|comet-pagination-disabled)\b/i.test(cls)) return true;
+    }
+    if (el.classList && typeof el.classList.contains === 'function') {
+        if (el.classList.contains('disabled') || el.classList.contains('comet-pagination-disabled')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined' ? window : undefined) {
+    const search = getLocationSearch(doc, win);
+    if (search) {
+        const pageParam = new URLSearchParams(search).get('page');
+        if (pageParam !== null && /^\d+$/.test(pageParam)) {
+            const parsed = parseInt(pageParam, 10);
+            if (parsed >= 1) return parsed;
+        }
+    }
+    if (doc && typeof doc.querySelector === 'function') {
+        const activeBtn = doc.querySelector('.comet-pagination-item-active, [aria-current="page"]');
+        if (activeBtn) {
+            const num = parseInt(String(activeBtn.innerText || activeBtn.textContent || '').trim(), 10);
+            if (Number.isFinite(num) && num >= 1) return num;
+        }
+    }
+    return 1;
+}
+
+function goToNextPage(doc = document) {
+    if (!doc || typeof doc.querySelector !== 'function') return false;
+    const nextBtn = doc.querySelector(
+        '.comet-pagination-next:not(.comet-pagination-disabled), button[aria-label*="next" i], a[aria-label*="next" i]'
+    );
+    if (!nextBtn || isPaginationDisabled(nextBtn) || (nextBtn.parentElement && isPaginationDisabled(nextBtn.parentElement))) {
+        return false;
+    }
+    if (typeof nextBtn.click === 'function') {
+        nextBtn.click();
+    }
+    return true;
+}
+
 const aliexpressAdapter = {
     id: 'aliexpress',
     name: 'AliExpress',
     badge: 'AliExpress',
+    paginationMode: 'paged',
+    defaultHideNonMatches: true,
     supportsBackgroundFetch: false,
 
     matchesHost(hostname) {
@@ -601,6 +667,8 @@ const aliexpressAdapter = {
     harvestVisibleCards,
     getLiveTileMap,
     getScrollTarget,
+    getCurrentPageNumber,
+    goToNextPage,
     parseCurrentPdp,
 };
 
@@ -1125,6 +1193,8 @@ const facebookMarketplaceAdapter = {
     id: 'facebook_marketplace',
     name: 'Facebook Marketplace',
     badge: 'FB Marketplace',
+    paginationMode: 'scroll',
+    defaultHideNonMatches: false,
     supportsBackgroundFetch: true,
 
     matchesHost(hostname) {
@@ -2036,10 +2106,76 @@ function parseCurrentPdp(doc = document) {
     };
 }
 
+function getLocationSearch(doc, win) {
+    if (doc && doc.location && typeof doc.location.search === 'string' && doc.location.search) {
+        return doc.location.search;
+    }
+    const href = (doc && doc.location && doc.location.href) || (win && win.location && win.location.href) || '';
+    if (href) {
+        try { return new URL(href).search; } catch {}
+    }
+    if (win && win.location && typeof win.location.search === 'string') {
+        return win.location.search;
+    }
+    return '';
+}
+
+function isPaginationDisabled(el) {
+    if (!el) return true;
+    if (el.disabled === true) return true;
+    if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('disabled') !== null) return true;
+        if (el.getAttribute('aria-disabled') === 'true') return true;
+        const cls = el.getAttribute('class') || '';
+        if (/\b(?:disabled|ant-pagination-disabled)\b/i.test(cls)) return true;
+    }
+    if (el.classList && typeof el.classList.contains === 'function') {
+        if (el.classList.contains('disabled') || el.classList.contains('ant-pagination-disabled')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined' ? window : undefined) {
+    const search = getLocationSearch(doc, win);
+    if (search) {
+        const pageParam = new URLSearchParams(search).get('page');
+        if (pageParam !== null && /^\d+$/.test(pageParam)) {
+            const parsed = parseInt(pageParam, 10);
+            if (parsed >= 1) return parsed;
+        }
+    }
+    if (doc && typeof doc.querySelector === 'function') {
+        const activeBtn = doc.querySelector('.ant-pagination-item-active, [aria-current="page"]');
+        if (activeBtn) {
+            const num = parseInt(String(activeBtn.innerText || activeBtn.textContent || '').trim(), 10);
+            if (Number.isFinite(num) && num >= 1) return num;
+        }
+    }
+    return 1;
+}
+
+function goToNextPage(doc = document) {
+    if (!doc || typeof doc.querySelector !== 'function') return false;
+    const nextBtn = doc.querySelector(
+        '.ant-pagination-next:not(.ant-pagination-disabled) button, .ant-pagination-next:not(.ant-pagination-disabled), [title="Next Page"]'
+    );
+    if (!nextBtn || isPaginationDisabled(nextBtn) || (nextBtn.parentElement && isPaginationDisabled(nextBtn.parentElement))) {
+        return false;
+    }
+    if (typeof nextBtn.click === 'function') {
+        nextBtn.click();
+    }
+    return true;
+}
+
 const lazadaAdapter = {
     id: 'lazada',
     name: 'Lazada',
     badge: 'Lazada',
+    paginationMode: 'paged',
+    defaultHideNonMatches: true,
     supportsBackgroundFetch: false,
 
     matchesHost(hostname) {
@@ -2059,11 +2195,18 @@ const lazadaAdapter = {
     harvestVisibleCards,
     getLiveTileMap,
     getScrollTarget,
+    getCurrentPageNumber,
+    goToNextPage,
     parseCurrentPdp,
 };
 
   },
   "adapters/shopee.js": function (__require, exports, module) {
+Object.defineProperty(exports, "interceptedSearchMap", { enumerable: true, get: () => interceptedSearchMap });
+Object.defineProperty(exports, "interceptedPdpMap", { enumerable: true, get: () => interceptedPdpMap });
+Object.defineProperty(exports, "parseSearchApiPayload", { enumerable: true, get: () => parseSearchApiPayload });
+Object.defineProperty(exports, "parsePdpApiPayload", { enumerable: true, get: () => parsePdpApiPayload });
+Object.defineProperty(exports, "installNetworkHook", { enumerable: true, get: () => installNetworkHook });
 Object.defineProperty(exports, "shopeeAdapter", { enumerable: true, get: () => shopeeAdapter });
 const { normalizeText, extractMetaContent } = __require("core/text.js");
 const { PRICE_LINE_RE, parsePriceNumber, parsePriceRange } = __require("core/pricing.js");
@@ -2080,6 +2223,16 @@ const SOLD_RE = /(?:ขายแล้ว\s*([\d.,]+)\s*(พัน|หมื่�
 const RATING_RE = /(?:^|\s)([0-4](?:\.\d)|5(?:\.0))(?:\s|$|\/5)/;
 const NOISE_LINE_RE = /^(?:mall|shopee\s*mall|preferred\+?|ร้านแนะนำ|ขายแล้ว.*|[\d.,]+[km]?\+?\s*sold|-\d+%|โค้ดลด.*|ส่งฟรี.*|flash\s*sale)$/i;
 const PRICE_CANDIDATE_RE = /(?:[฿$€£₫₱]|RM|Rp|NT\$|THB|USD)\s*\d[\d,.]*|\d[\d,.]*\s*(?:บาท|฿)/i;
+
+const SHOPEE_SEARCH_API_RE = /\/api\/v4\/(?:search\/search_items|recommend\/)/i;
+const SHOPEE_PDP_API_RE = /\/api\/v(?:4\/(?:pdp\/get_pc|item\/get)|2\/item\/get)/i;
+const SHOPEE_HOOK_KEY = '__mdsShopeeNetworkHook';
+
+const interceptedSearchMap = new Map();
+const interceptedPdpMap = new Map();
+const xhrUrlMap = new WeakMap();
+
+const NON_VARIATION_LABEL_RE = /^(?:close|share|like|chat|cart|add\s+to\s+cart|buy\s+now|back|next|prev(?:ious)?|increase|decrease|search|เพิ่มไปยังรถเข็น|ซื้อสินค้า|พูดคุย|ถูกใจ|แชร์|ถัดไป|ก่อนหน้า)$/i;
 
 function getOrigin(doc) {
     if (doc && doc.location && doc.location.origin) return doc.location.origin;
@@ -2274,6 +2427,478 @@ function extractShopeeCardSignals(card, link, id, origin) {
     };
 }
 
+function firstPositiveNumber(...values) {
+    for (const v of values) {
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;
+    }
+    for (const v of values) {
+        if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v;
+    }
+    return null;
+}
+
+function normalizeShopeePrice(raw, strictGreater = true) {
+    if (raw === null || raw === undefined || raw === '') return null;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0) return null;
+    if (strictGreater) return num > 100000 ? num / 100000 : num;
+    return num >= 100000 ? num / 100000 : num;
+}
+
+function normalizeTierVariations(rawTiers) {
+    if (!Array.isArray(rawTiers)) return [];
+    return rawTiers
+        .filter((tv) => tv && typeof tv === 'object')
+        .map((tv) => ({
+            name: String(tv.name || '').trim(),
+            options: Array.isArray(tv.options)
+                ? tv.options.map((o) => String(o ?? '').trim()).filter(Boolean)
+                : [],
+        }))
+        .filter((tv) => tv.name || tv.options.length > 0);
+}
+
+function parseApiRating(item) {
+    const ratingObj = item && item.item_rating;
+    const rawStar = ratingObj && typeof ratingObj === 'object'
+        ? ratingObj.rating_star
+        : (item && (item.rating_star ?? item.rating));
+    const star = Number(rawStar);
+    if (!Number.isFinite(star) || star <= 0 || star > 5) return null;
+    return Math.round(star * 100) / 100;
+}
+
+function parseApiSoldCount(item) {
+    const candidates = [
+        item && item.historical_sold,
+        item && item.sold,
+        item && item.item_card_display_sold_count && item.item_card_display_sold_count.historical_sold_count,
+    ];
+    for (const c of candidates) {
+        if (typeof c === 'number' && Number.isFinite(c) && c >= 0) return Math.round(c);
+        if (typeof c === 'string' && c.trim()) {
+            const parsed = parseSoldCount(c);
+            if (parsed !== null) return parsed;
+            const num = Number(c.replace(/,/g, ''));
+            if (Number.isFinite(num) && num >= 0) return Math.round(num);
+        }
+    }
+    return null;
+}
+
+function isBaitPriceRange(min, max) {
+    return Boolean(
+        min != null &&
+        max != null &&
+        min > 0 &&
+        max >= min * 2.8 &&
+        (max - min) >= 1500
+    );
+}
+
+function collectSearchEntries(json) {
+    const raw = [];
+    if (!json || typeof json !== 'object') return raw;
+    if (Array.isArray(json.items)) raw.push(...json.items);
+    if (json.data && typeof json.data === 'object') {
+        if (Array.isArray(json.data.items)) raw.push(...json.data.items);
+        if (Array.isArray(json.data.units)) {
+            for (const u of json.data.units) {
+                if (u && typeof u === 'object') raw.push(u.item || (u.data && u.data.item) || u);
+            }
+        }
+        if (Array.isArray(json.data.sections)) {
+            for (const sec of json.data.sections) {
+                if (!sec || typeof sec !== 'object') continue;
+                if (sec.data && Array.isArray(sec.data.item)) raw.push(...sec.data.item);
+                if (sec.data && Array.isArray(sec.data.items)) raw.push(...sec.data.items);
+                if (Array.isArray(sec.items)) raw.push(...sec.items);
+                if (Array.isArray(sec.units)) {
+                    for (const u of sec.units) {
+                        if (u && typeof u === 'object') raw.push(u.item || (u.data && u.data.item) || u);
+                    }
+                }
+            }
+        }
+    }
+    return raw;
+}
+
+function parseSearchApiPayload(json, origin) {
+    const entries = collectSearchEntries(json);
+    const baseOrigin = origin || getOrigin();
+    const out = [];
+    const seen = new Set();
+
+    for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const item = (entry.item_basic && typeof entry.item_basic === 'object')
+            ? { ...entry, ...entry.item_basic }
+            : entry;
+        const shopid = item.shopid ?? entry.shopid ?? item.shop_id;
+        const itemid = item.itemid ?? entry.itemid ?? item.item_id;
+        if (!shopid || !itemid) continue;
+
+        const id = `${shopid}_${itemid}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+
+        const rawPrice = firstPositiveNumber(item.price, item.price_min, item.price_before_discount);
+        const rawMin = firstPositiveNumber(item.price_min, rawPrice);
+        const rawMax = firstPositiveNumber(item.price_max, rawMin);
+
+        const priceValue = normalizeShopeePrice(rawPrice, true);
+        const priceMin = normalizeShopeePrice(rawMin, true) ?? priceValue;
+        let priceMax = normalizeShopeePrice(rawMax, true) ?? priceMin;
+        if (priceMin != null && priceMax != null && priceMax < priceMin) {
+            priceMax = priceMin;
+        }
+
+        const isBaitRange = isBaitPriceRange(priceMin, priceMax);
+        const tierVariations = normalizeTierVariations(item.tier_variations);
+        const hasVariations = tierVariations.some((tv) => tv.options.length > 0);
+
+        const rawLocation = String(item.shop_location || item.location || '').trim();
+        const isOfficialMall = Boolean(item.is_official_shop || item.show_official_shop_label);
+        const isPreferredSeller = Boolean(
+            item.shopee_verified ||
+            item.is_preferred_plus_seller ||
+            item.show_shopee_verified_label
+        );
+        const isOverseas = Boolean(
+            item.cb_option === 1 ||
+            item.is_overseas ||
+            item.is_cross_border ||
+            OVERSEAS_RE.test(rawLocation)
+        );
+        const location = rawLocation || (isOverseas ? 'Overseas' : '');
+        const title = normalizeText(item.name || item.title || '') || `Listing ${id}`;
+
+        out.push({
+            id,
+            url: getItemUrl(id, baseOrigin),
+            title,
+            priceValue,
+            priceMin,
+            priceMax,
+            isBaitRange,
+            soldCount: parseApiSoldCount(item),
+            rating: parseApiRating(item),
+            location,
+            isOfficialMall,
+            isPreferredSeller,
+            isOverseas,
+            tierVariations,
+            hasVariations,
+        });
+    }
+
+    return out;
+}
+
+function parsePdpApiPayload(json, url) {
+    if (!json || typeof json !== 'object') return null;
+    const data = json.data && typeof json.data === 'object' ? json.data : json;
+    const item = (data.item && typeof data.item === 'object')
+        ? data.item
+        : ((json.item && typeof json.item === 'object') ? json.item : data);
+    const shop = (data.shop_detailed && typeof data.shop_detailed === 'object')
+        ? data.shop_detailed
+        : ((data.shop && typeof data.shop === 'object') ? data.shop : {});
+
+    const shopid = item.shopid ?? data.shopid ?? shop.shopid;
+    const itemid = item.itemid ?? data.itemid;
+    let id = (shopid && itemid) ? `${shopid}_${itemid}` : getItemId(url);
+    if (!id && url) {
+        const sMatch = String(url).match(/[?&]shop_?id=(\d+)/i);
+        const iMatch = String(url).match(/[?&]item_?id=(\d+)/i);
+        if (sMatch && iMatch) id = `${sMatch[1]}_${iMatch[1]}`;
+    }
+
+    const title = normalizeText(item.title || item.name || '');
+    const description = String(item.description || data.description || '').trim();
+    if (!id && !title && !description) return null;
+
+    const rawLocation = String(item.shop_location || shop.shop_location || shop.place || item.location || '').trim();
+    const isOfficialMall = Boolean(item.is_official_shop || item.show_official_shop_label || shop.is_official_shop);
+    const isPreferredSeller = Boolean(
+        item.shopee_verified ||
+        item.is_preferred_plus_seller ||
+        item.show_shopee_verified_label ||
+        shop.shopee_verified
+    );
+    const isOverseas = Boolean(
+        item.cb_option === 1 ||
+        item.is_overseas ||
+        item.is_cross_border ||
+        OVERSEAS_RE.test(rawLocation)
+    );
+    const location = rawLocation || (isOverseas ? 'Overseas' : '');
+
+    const tierVariations = normalizeTierVariations(item.tier_variations || data.tier_variations);
+    const rawModels = Array.isArray(item.models)
+        ? item.models
+        : (Array.isArray(data.models) ? data.models : []);
+
+    const models = rawModels
+        .filter((m) => m && typeof m === 'object')
+        .map((m) => {
+            const rawPrice = m.price ?? m.price_before_discount ?? null;
+            const price = rawPrice !== null ? normalizeShopeePrice(rawPrice, false) : null;
+            let name = String(m.name || '').trim();
+            if (!name && m.extinfo && Array.isArray(m.extinfo.tier_index) && tierVariations.length > 0) {
+                name = m.extinfo.tier_index
+                    .map((idx, tierIdx) => tierVariations[tierIdx] && tierVariations[tierIdx].options[idx])
+                    .filter(Boolean)
+                    .join(', ');
+            }
+            const rawStock = m.stock ?? m.normal_stock ?? 0;
+            const stock = Number.isFinite(Number(rawStock)) ? Number(rawStock) : 0;
+            return {
+                modelId: m.modelid ?? m.model_id ?? m.id ?? null,
+                name,
+                price,
+                stock,
+            };
+        });
+
+    const modelPrices = models
+        .map((m) => m.price)
+        .filter((p) => typeof p === 'number' && Number.isFinite(p) && p > 0);
+
+    let priceAmount = null;
+    let priceMax = null;
+    if (modelPrices.length > 0) {
+        priceAmount = Math.min(...modelPrices);
+        priceMax = Math.max(...modelPrices);
+    } else {
+        const rawMin = firstPositiveNumber(item.price_min, item.price, item.price_before_discount);
+        const rawMax = firstPositiveNumber(item.price_max, rawMin);
+        priceAmount = normalizeShopeePrice(rawMin, false);
+        priceMax = normalizeShopeePrice(rawMax, false) ?? priceAmount;
+    }
+    if (priceAmount != null && priceMax != null && priceMax < priceAmount) {
+        priceMax = priceAmount;
+    }
+
+    const itemStatus = String(item.item_status || '').toLowerCase();
+    const isSold = Boolean(
+        itemStatus === 'sold_out' ||
+        itemStatus === 'deleted' ||
+        (models.length > 0 && models.every((m) => m.stock <= 0)) ||
+        (models.length === 0 && typeof item.stock === 'number' && item.stock <= 0)
+    );
+
+    const specs = [];
+    if (item.brand) specs.push(['Brand', String(item.brand).trim()]);
+    const attrs = Array.isArray(item.attributes)
+        ? item.attributes
+        : (Array.isArray(data.attributes) ? data.attributes : []);
+    for (const attr of attrs) {
+        if (attr && attr.name && attr.value) {
+            specs.push([String(attr.name).trim(), String(attr.value).trim()]);
+        }
+    }
+
+    return {
+        id,
+        url: url || (id ? getItemUrl(id, getOrigin()) : ''),
+        title,
+        description,
+        location,
+        isOfficialMall,
+        isPreferredSeller,
+        isOverseas,
+        isSold,
+        models,
+        tierVariations,
+        priceAmount,
+        priceMax,
+        isBaitRange: isBaitPriceRange(priceAmount, priceMax),
+        soldCount: parseApiSoldCount(item),
+        rating: parseApiRating(item),
+        specs,
+    };
+}
+
+function isTrackedShopeeApiUrl(url) {
+    return Boolean(url && (SHOPEE_SEARCH_API_RE.test(url) || SHOPEE_PDP_API_RE.test(url)));
+}
+
+function handleInterceptedApiResponse(url, json, win) {
+    if (!json || typeof json !== 'object') return;
+    let origin = getOrigin();
+    let resolvedUrl = url;
+    try {
+        const base = (win && win.location && win.location.origin) || origin;
+        const parsed = new URL(url, base);
+        origin = parsed.origin;
+        resolvedUrl = parsed.href;
+    } catch {}
+
+    const state = win && win[SHOPEE_HOOK_KEY];
+    const callbacks = (state && state.callbacks) || {};
+
+    if (SHOPEE_SEARCH_API_RE.test(url)) {
+        const items = parseSearchApiPayload(json, origin);
+        for (const item of items) {
+            interceptedSearchMap.set(item.id, item);
+        }
+        if (items.length > 0 && typeof callbacks.onSearchItems === 'function') {
+            try { callbacks.onSearchItems(items); } catch {}
+        }
+    } else if (SHOPEE_PDP_API_RE.test(url)) {
+        const pdp = parsePdpApiPayload(json, resolvedUrl);
+        if (pdp && pdp.id) {
+            interceptedPdpMap.set(pdp.id, pdp);
+            if (typeof callbacks.onPdpData === 'function') {
+                try { callbacks.onPdpData(pdp); } catch {}
+            }
+        }
+    }
+}
+
+function installNetworkHook(onSearchItems, onPdpData) {
+    const win = typeof unsafeWindow !== 'undefined' ? unsafeWindow : globalThis;
+    if (!win) return;
+
+    const state = win[SHOPEE_HOOK_KEY] || (win[SHOPEE_HOOK_KEY] = { callbacks: {} });
+    state.callbacks = { onSearchItems, onPdpData };
+
+    if (typeof win.fetch === 'function' && !win.fetch.__mdsShopeeHooked) {
+        const origFetch = win.fetch;
+        const hookedFetch = function shopeePassiveFetch(input) {
+            const url = typeof input === 'string'
+                ? input
+                : (input && typeof input.url === 'string' ? input.url : '');
+            const promise = origFetch.apply(this, arguments);
+            if (url && isTrackedShopeeApiUrl(url) && promise && typeof promise.then === 'function') {
+                promise.then((resp) => {
+                    if (!resp || !resp.ok || typeof resp.clone !== 'function') return;
+                    resp.clone().json()
+                        .then((json) => handleInterceptedApiResponse(url, json, win))
+                        .catch(() => {});
+                }).catch(() => {});
+            }
+            return promise;
+        };
+        hookedFetch.__mdsShopeeHooked = true;
+        win.fetch = hookedFetch;
+    }
+
+    const XHR = win.XMLHttpRequest || (typeof XMLHttpRequest !== 'undefined' ? XMLHttpRequest : null);
+    if (XHR && XHR.prototype && !XHR.prototype.__mdsShopeeHooked) {
+        const origOpen = XHR.prototype.open;
+        const origSend = XHR.prototype.send;
+        XHR.prototype.open = function shopeePassiveXhrOpen(_method, url) {
+            try {
+                xhrUrlMap.set(this, typeof url === 'string' ? url : String(url || ''));
+            } catch {}
+            return origOpen.apply(this, arguments);
+        };
+        XHR.prototype.send = function shopeePassiveXhrSend() {
+            try {
+                const url = xhrUrlMap.get(this) || '';
+                if (url && isTrackedShopeeApiUrl(url) && typeof this.addEventListener === 'function') {
+                    this.addEventListener('load', () => {
+                        try {
+                            if (this.status < 200 || this.status >= 300) return;
+                            let json = null;
+                            if (this.responseType === 'json' && this.response && typeof this.response === 'object') {
+                                json = this.response;
+                            } else if (
+                                (!this.responseType || this.responseType === 'text') &&
+                                typeof this.responseText === 'string' &&
+                                this.responseText
+                            ) {
+                                json = JSON.parse(this.responseText);
+                            }
+                            if (json) handleInterceptedApiResponse(url, json, win);
+                        } catch {}
+                    });
+                }
+            } catch {}
+            return origSend.apply(this, arguments);
+        };
+        XHR.prototype.__mdsShopeeHooked = true;
+    }
+}
+
+function getLocationSearch(doc, win) {
+    if (doc && doc.location && typeof doc.location.search === 'string' && doc.location.search) {
+        return doc.location.search;
+    }
+    const href = (doc && doc.location && doc.location.href) || (win && win.location && win.location.href) || '';
+    if (href) {
+        try { return new URL(href).search; } catch {}
+    }
+    if (win && win.location && typeof win.location.search === 'string') {
+        return win.location.search;
+    }
+    return '';
+}
+
+function isElementDisabled(el) {
+    if (!el) return true;
+    if (el.disabled === true) return true;
+    if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('disabled') !== null) return true;
+        if (el.getAttribute('aria-disabled') === 'true') return true;
+        const cls = el.getAttribute('class') || '';
+        if (/\b(?:disabled|shopee-button-solid--disabled)\b/i.test(cls)) return true;
+    }
+    if (el.classList && typeof el.classList.contains === 'function') {
+        if (el.classList.contains('disabled') || el.classList.contains('shopee-button-solid--disabled')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined' ? window : undefined) {
+    const search = getLocationSearch(doc, win);
+    if (search) {
+        const pageParam = new URLSearchParams(search).get('page');
+        if (pageParam !== null && /^\d+$/.test(pageParam)) {
+            return parseInt(pageParam, 10) + 1;
+        }
+    }
+    if (doc && typeof doc.querySelector === 'function') {
+        const activeBtn = doc.querySelector(
+            'nav.shopee-page-controller .shopee-button-solid--primary, .shopee-button-solid--primary, [aria-current="page"], .shopee-page-controller button[aria-current="true"]'
+        );
+        if (activeBtn) {
+            const num = parseInt(String(activeBtn.innerText || activeBtn.textContent || '').trim(), 10);
+            if (Number.isFinite(num) && num >= 1) return num;
+        }
+    }
+    return 1;
+}
+
+function goToNextPage(doc = document) {
+    if (!doc || typeof doc.querySelector !== 'function') return false;
+    const selectors = [
+        'button.shopee-icon-button--right',
+        'button.shopee-button-outline--next',
+        'nav.shopee-page-controller button:last-child',
+        '[aria-label*="next" i]',
+        '[aria-label*="ถัดไป"]',
+    ];
+    let nextBtn = null;
+    for (const sel of selectors) {
+        const candidate = doc.querySelector(sel);
+        if (candidate) {
+            nextBtn = candidate;
+            break;
+        }
+    }
+    if (!nextBtn || isElementDisabled(nextBtn)) return false;
+    if (typeof nextBtn.click === 'function') {
+        nextBtn.click();
+    }
+    return true;
+}
+
 function harvestVisibleCards(collectedPool, doc = document) {
     const root = doc.querySelector('[role="main"]') || doc.body || doc;
     const links = root.querySelectorAll('a[href*="-i."], a[href*="/product/"]');
@@ -2289,6 +2914,45 @@ function harvestVisibleCards(collectedPool, doc = document) {
         if (!tile) continue;
 
         const cardData = extractShopeeCardSignals(tile, link, id, origin);
+        const apiItem = interceptedSearchMap.get(id);
+
+        if (apiItem) {
+            if (apiItem.priceValue != null) {
+                cardData.priceValue = apiItem.priceValue;
+                cardData.priceMin = apiItem.priceMin;
+                cardData.priceMax = apiItem.priceMax;
+                cardData.isBaitRange = apiItem.isBaitRange;
+                if (cardData.price === 'N/A') {
+                    cardData.price = apiItem.priceMax != null && apiItem.priceMax > apiItem.priceValue
+                        ? `฿${apiItem.priceValue} - ฿${apiItem.priceMax}`
+                        : `฿${apiItem.priceValue}`;
+                }
+            }
+            if (apiItem.title && (!cardData.title || cardData.title.startsWith('Listing '))) {
+                cardData.title = apiItem.title;
+                cardData.nonPriceLines = [apiItem.title];
+            }
+            if (apiItem.soldCount != null) cardData.soldCount = apiItem.soldCount;
+            if (apiItem.rating != null) cardData.rating = apiItem.rating;
+            if (apiItem.location) cardData.location = apiItem.location;
+            if (apiItem.isOfficialMall) cardData.isOfficialMall = true;
+            if (apiItem.isPreferredSeller) cardData.isPreferredSeller = true;
+            if (apiItem.isOverseas) cardData.isOverseas = true;
+            cardData.tierVariations = apiItem.tierVariations || [];
+            cardData.hasVariations = Boolean(apiItem.hasVariations);
+        } else {
+            cardData.priceMin = cardData.priceValue;
+            cardData.tierVariations = [];
+            cardData.hasVariations = Boolean(
+                cardData.priceMin != null &&
+                cardData.priceMax != null &&
+                cardData.priceMin < cardData.priceMax
+            );
+        }
+
+        const hasRange = cardData.priceMin != null && cardData.priceMax != null && cardData.priceMin < cardData.priceMax;
+        cardData.needsOptionCheck = Boolean(hasRange || cardData.hasVariations);
+
         const existing = collectedPool.get(id);
         if (!existing) {
             collectedPool.set(id, {
@@ -2297,19 +2961,35 @@ function harvestVisibleCards(collectedPool, doc = document) {
             });
             newlyAdded++;
         } else {
-            if (existing.priceValue === null && cardData.priceValue !== null) {
+            if (apiItem && apiItem.priceValue != null) {
                 existing.price = cardData.price;
                 existing.priceValue = cardData.priceValue;
+                existing.priceMin = cardData.priceMin;
+                existing.priceMax = cardData.priceMax;
+                existing.isBaitRange = cardData.isBaitRange;
+            } else if (existing.priceValue === null && cardData.priceValue !== null) {
+                existing.price = cardData.price;
+                existing.priceValue = cardData.priceValue;
+                existing.priceMin = cardData.priceMin;
                 existing.priceMax = cardData.priceMax;
                 existing.isBaitRange = cardData.isBaitRange;
             }
+            if (existing.priceMin === undefined) existing.priceMin = existing.priceValue;
             if (existing.title.startsWith('Listing ') && !cardData.title.startsWith('Listing ')) {
                 existing.title = cardData.title;
                 existing.nonPriceLines = cardData.nonPriceLines;
             }
-            if (!existing.soldCount && cardData.soldCount) existing.soldCount = cardData.soldCount;
-            if (!existing.rating && cardData.rating) existing.rating = cardData.rating;
-            if (!existing.location && cardData.location) existing.location = cardData.location;
+            if (cardData.soldCount != null && (!existing.soldCount || apiItem)) existing.soldCount = cardData.soldCount;
+            if (cardData.rating != null && (!existing.rating || apiItem)) existing.rating = cardData.rating;
+            if (cardData.location && (!existing.location || apiItem)) existing.location = cardData.location;
+            if (cardData.isOfficialMall) existing.isOfficialMall = true;
+            if (cardData.isPreferredSeller) existing.isPreferredSeller = true;
+            if (cardData.isOverseas) existing.isOverseas = true;
+            if (cardData.hasVariations) {
+                existing.hasVariations = true;
+                existing.tierVariations = cardData.tierVariations;
+            }
+            existing.needsOptionCheck = Boolean(existing.needsOptionCheck || cardData.needsOptionCheck);
         }
     }
     return newlyAdded;
@@ -2357,6 +3037,51 @@ function collectJsonLdProducts(doc) {
     return out;
 }
 
+function extractDomVariations(main) {
+    if (!main || typeof main.querySelectorAll !== 'function') return [];
+    const primary = Array.from(main.querySelectorAll('[role="radiogroup"] button, .product-variation'));
+    const ariaBtns = Array.from(main.querySelectorAll('button[aria-label]'));
+    const seenEl = new Set();
+    const seenNames = new Set();
+    const models = [];
+
+    const collectBtn = (btn, isPrimary) => {
+        if (!btn || seenEl.has(btn)) return;
+        seenEl.add(btn);
+
+        const ariaLabel = typeof btn.getAttribute === 'function' ? (btn.getAttribute('aria-label') || '').trim() : '';
+        const textLabel = (btn.innerText || btn.textContent || '').trim();
+        const name = (ariaLabel || textLabel).replace(/\s+/g, ' ').trim();
+        if (!name) return;
+        if (!isPrimary && NON_VARIATION_LABEL_RE.test(name)) return;
+
+        const key = name.toLowerCase();
+        if (seenNames.has(key)) return;
+        seenNames.add(key);
+
+        const cls = typeof btn.getAttribute === 'function' ? (btn.getAttribute('class') || '') : '';
+        const isDisabled = Boolean(
+            btn.disabled === true ||
+            (typeof btn.getAttribute === 'function' && (
+                btn.getAttribute('disabled') !== null ||
+                btn.getAttribute('aria-disabled') === 'true'
+            )) ||
+            /(?:disabled|sold-?out|out-of-stock|unavailable|product-variation--disabled)/i.test(cls)
+        );
+
+        models.push({
+            modelId: null,
+            name,
+            price: null,
+            stock: isDisabled ? 0 : 1,
+        });
+    };
+
+    for (const btn of primary) collectBtn(btn, true);
+    for (const btn of ariaBtns) collectBtn(btn, false);
+    return models;
+}
+
 function parseCurrentPdp(doc = document) {
     const pathname = (doc && doc.location && doc.location.pathname) ||
         (typeof location !== 'undefined' ? location.pathname : '');
@@ -2365,6 +3090,7 @@ function parseCurrentPdp(doc = document) {
     const href = (doc && doc.location && doc.location.href) ||
         (typeof location !== 'undefined' ? location.href : pathname);
     const id = getItemId(href);
+    const apiPdp = id ? interceptedPdpMap.get(id) : null;
     const html = doc && doc.documentElement ? doc.documentElement.outerHTML : '';
     const products = collectJsonLdProducts(doc);
 
@@ -2441,16 +3167,61 @@ function parseCurrentPdp(doc = document) {
         }
     }
 
+    const domModels = extractDomVariations(main);
     const isOfficialMall = MALL_RE.test(pageText);
     const isPreferredSeller = PREFERRED_RE.test(pageText);
     const isOverseas = OVERSEAS_RE.test(pageText);
     const soldCount = parseSoldCount(pageText);
 
+    if (apiPdp) {
+        const finalTitle = apiPdp.title || title;
+        const finalDesc = apiPdp.description || description;
+        const finalAmount = apiPdp.priceAmount !== null ? apiPdp.priceAmount : priceAmount;
+        const finalMax = apiPdp.priceMax !== null ? apiPdp.priceMax : (priceMax ?? finalAmount);
+        const finalModels = apiPdp.models && apiPdp.models.length > 0 ? apiPdp.models : domModels;
+        const finalTiers = apiPdp.tierVariations && apiPdp.tierVariations.length > 0
+            ? apiPdp.tierVariations
+            : (finalModels.length > 0 ? [{ name: 'Option', options: finalModels.map((m) => m.name) }] : []);
+        const finalPrice = price || (finalAmount !== null
+            ? (finalMax !== null && finalMax > finalAmount ? `฿${finalAmount} - ฿${finalMax}` : `฿${finalAmount}`)
+            : '');
+
+        return {
+            ts: Date.now(),
+            id: apiPdp.id || id,
+            url: href,
+            status: (finalTitle || finalDesc || finalAmount !== null || finalModels.length > 0) ? 'ok' : 'empty',
+            title: finalTitle,
+            price: finalPrice,
+            priceAmount: finalAmount,
+            priceMax: finalMax,
+            isBaitRange: apiPdp.isBaitRange || isBaitPriceRange(finalAmount, finalMax),
+            location: apiPdp.location || (isOverseas ? 'Overseas' : ''),
+            description: finalDesc,
+            isSold: Boolean(apiPdp.isSold),
+            isPending: false,
+            isOfficialMall: Boolean(apiPdp.isOfficialMall || isOfficialMall),
+            isPreferredSeller: Boolean(apiPdp.isPreferredSeller || isPreferredSeller),
+            isOverseas: Boolean(apiPdp.isOverseas || isOverseas),
+            soldCount: apiPdp.soldCount !== null ? apiPdp.soldCount : soldCount,
+            rating: apiPdp.rating !== null ? apiPdp.rating : rating,
+            specs: apiPdp.specs && apiPdp.specs.length > 0 ? apiPdp.specs : specs,
+            models: finalModels,
+            tierVariations: finalTiers,
+            hasVariations: Boolean(finalTiers.length > 0 || finalModels.length > 1),
+        };
+    }
+
+    const domTierVariations = domModels.length > 0
+        ? [{ name: 'Option', options: domModels.map((m) => m.name) }]
+        : [];
+    const domAllOutOfStock = domModels.length > 0 && domModels.every((m) => m.stock <= 0);
+
     return {
         ts: Date.now(),
         id,
         url: href,
-        status: (title || description || priceAmount !== null) ? 'ok' : 'empty',
+        status: (title || description || priceAmount !== null || domModels.length > 0) ? 'ok' : 'empty',
         title,
         price,
         priceAmount,
@@ -2458,7 +3229,7 @@ function parseCurrentPdp(doc = document) {
         isBaitRange,
         location: isOverseas ? 'Overseas' : '',
         description,
-        isSold: false,
+        isSold: domAllOutOfStock,
         isPending: false,
         isOfficialMall,
         isPreferredSeller,
@@ -2466,6 +3237,9 @@ function parseCurrentPdp(doc = document) {
         soldCount,
         rating,
         specs,
+        models: domModels,
+        tierVariations: domTierVariations,
+        hasVariations: Boolean(domModels.length > 0),
     };
 }
 
@@ -2473,6 +3247,9 @@ const shopeeAdapter = {
     id: 'shopee',
     name: 'Shopee',
     badge: 'Shopee',
+    paginationMode: 'paged',
+    defaultHideNonMatches: true,
+    supportsOptionVerification: true,
     supportsBackgroundFetch: false,
 
     matchesHost(hostname) {
@@ -2492,6 +3269,11 @@ const shopeeAdapter = {
     harvestVisibleCards,
     getLiveTileMap,
     getScrollTarget,
+    getCurrentPageNumber,
+    goToNextPage,
+    installNetworkHook,
+    parseSearchApiPayload,
+    parsePdpApiPayload,
     parseCurrentPdp,
 };
 
@@ -3398,6 +4180,7 @@ const { B_L, B_R, normalizeText, hasUnnegatedPattern, formatEnum } = __require("
 const { resolveEffectivePrice, isPlaceholderPrice } = __require("core/pricing.js");
 const { matchCatalogItem } = __require("core/matcher.js");
 const { compileUserPattern, computeTrimmedMedian } = __require("core/rules.js");
+const { resolveMatchingVariations } = __require("core/variations.js");
 
 const TIER_RANK = {
   STEAL: 6,
@@ -3586,8 +4369,27 @@ function getCombinedText(candidate) {
 
 function isProfileObject(obj) {
   if (!obj || typeof obj !== 'object') return false;
+  if (
+    obj.status === 'ok' ||
+    obj.status === 'empty' ||
+    'priceAmount' in obj ||
+    'specs' in obj ||
+    'description' in obj ||
+    'needsOptionCheck' in obj
+  ) {
+    return false;
+  }
+  const hasCatalogModels =
+    Array.isArray(obj.models) &&
+    (obj.models.length === 0 ||
+      Boolean(
+        obj.models[0]?.patterns ||
+        obj.models[0]?.re ||
+        obj.models[0]?.regex ||
+        obj.models[0]?.pattern
+      ));
   return (
-    Array.isArray(obj.models) ||
+    hasCatalogModels ||
     Array.isArray(obj.catalog) ||
     Array.isArray(obj.items) ||
     typeof obj.analyzeSignals === 'function' ||
@@ -3602,6 +4404,8 @@ function isEnrichObject(obj) {
     'description' in obj ||
     'specs' in obj ||
     'priceAmount' in obj ||
+    'models' in obj ||
+    'needsOptionCheck' in obj ||
     'isPending' in obj ||
     'sellerJoinTime' in obj ||
     'photoCount' in obj ||
@@ -3631,10 +4435,16 @@ function mergeSnapAndEnr(snap, enr) {
       ? enrPrice
       : snapPrice;
 
+  const mergedModels =
+    Array.isArray(enr.models) && enr.models.length > 0
+      ? enr.models
+      : (Array.isArray(s.models) ? s.models : null);
+
   const hasUsefulEnr = Boolean(
     enr.status !== 'empty' &&
     (enr.description ||
       (Array.isArray(enr.specs) && enr.specs.length > 0) ||
+      (Array.isArray(enr.models) && enr.models.length > 0) ||
       enrPrice != null ||
       enr.creationTime != null)
   );
@@ -3646,6 +4456,10 @@ function mergeSnapAndEnr(snap, enr) {
     priceText: enr.price || s.priceText || (typeof s.price === 'string' ? s.price : ''),
     priceValue: effectivePriceValue,
     priceAmount: enrPrice ?? s.priceAmount ?? snapPrice,
+    priceMax: enr.priceMax ?? s.priceMax ?? null,
+    isBaitRange: Boolean(enr.isBaitRange || s.isBaitRange),
+    needsOptionCheck: Boolean(enr.needsOptionCheck ?? s.needsOptionCheck),
+    models: mergedModels,
     oldPriceValue: enr.prevPriceAmount ?? s.oldPriceValue ?? null,
     location: enr.location || s.location || '',
     isSold: Boolean(s.cardSold || s.isSold || enr.isSold),
@@ -3706,8 +4520,16 @@ function findCommonRejection(candidate, profile = {}, state = {}) {
   }
   if (state?.extraInclude) {
     const extraInc = getCachedCompiledPattern(state.extraInclude);
-    if (extraInc.regex && !hasUnnegatedPattern(normalized, extraInc.regex)) {
-      return 'missing-extra-include';
+    if (extraInc.regex) {
+      const matchesBody = hasUnnegatedPattern(normalized, extraInc.regex);
+      const matchesModels =
+        Array.isArray(candidate.models) &&
+        candidate.models.some(
+          (m) => m?.name && hasUnnegatedPattern(normalizeText(m.name), extraInc.regex)
+        );
+      if (!matchesBody && !matchesModels) {
+        return 'missing-extra-include';
+      }
     }
   }
 
@@ -3964,6 +4786,9 @@ function evaluateCandidate(
   );
 
   const buildPriceText = (priceInfo) => {
+    if (priceInfo?.source === 'variation' && priceInfo?.price != null) {
+      return `฿${priceInfo.price.toLocaleString('en-US')}`;
+    }
     if (candidate?.priceText && String(candidate.priceText).trim()) {
       return String(candidate.priceText).trim();
     }
@@ -4014,7 +4839,12 @@ function evaluateCandidate(
       isPreferred,
       scamDampened: false,
       needsEnrichment: false,
-      warnings: [],
+      needsOptionCheck: false,
+      matchedVariantName: null,
+      isBaitCard: false,
+      cheapestOverallPrice: null,
+      availableSummary: extra.availableSummary ?? null,
+      warnings: extra.warnings ?? [],
       signals: {},
       evaluatedAt: now,
     };
@@ -4041,6 +4871,23 @@ function evaluateCandidate(
     return rejectBase('overseas-import', { match, model: modelObj, status: 'REJECTED' });
   }
 
+  const varRes = resolveMatchingVariations(
+    candidate.models,
+    profile,
+    state,
+    modelObj,
+    candidate.title
+  );
+  if (varRes.status === 'bait_no_match') {
+    return rejectBase('bait-options-no-match', {
+      match,
+      model: modelObj,
+      warnings: ['bait-no-match'],
+      availableSummary: varRes.availableSummary,
+      status: 'REJECTED',
+    });
+  }
+
   const floorAdj =
     typeof profile.getFloorAdjustment === 'function'
       ? profile.getFloorAdjustment(normalizedText, modelObj)
@@ -4053,11 +4900,43 @@ function evaluateCandidate(
     profile.minPlausible ??
     100;
   const minPlausible = Math.max(100, baseMinPlausible + floorAdj);
+  const maxPlausible = match.maxPlausible ?? profile.maxPlausible;
 
-  const priceInfo = resolveEffectivePrice(candidate, {
-    minPlausible,
-    maxPlausible: match.maxPlausible ?? profile.maxPlausible,
-  });
+  let priceInfo;
+  const hasVerifiedModels = Array.isArray(candidate.models) && candidate.models.length > 0;
+  let needsOptionCheck = false;
+
+  if (varRes.status === 'matched') {
+    priceInfo = {
+      price: varRes.realPrice,
+      effectivePrice: varRes.realPrice,
+      listedPrice: varRes.realPrice,
+      source: 'variation',
+      isPlaceholder: false,
+      isBaitRange: false,
+      replacedPlaceholder: false,
+      priceRange: null,
+      extractedPrices: [],
+    };
+  } else {
+    priceInfo = resolveEffectivePrice(candidate, {
+      minPlausible,
+      maxPlausible,
+    });
+
+    if ((candidate.needsOptionCheck || priceInfo.isBaitRange) && !hasVerifiedModels) {
+      needsOptionCheck = true;
+      if (priceInfo.price == null) {
+        const relaxedPriceInfo = resolveEffectivePrice(candidate, {
+          minPlausible: 1,
+          maxPlausible,
+        });
+        if (relaxedPriceInfo.price != null) {
+          priceInfo = relaxedPriceInfo;
+        }
+      }
+    }
+  }
 
   if (priceInfo.price == null) {
     return rejectBase(
@@ -4124,11 +5003,23 @@ function evaluateCandidate(
   const hwScore = profileSignals?.hwScore ?? modelObj?.specScore ?? modelObj?.hwScore ?? 0;
   let score = profileSignals?.scoreDelta ?? 0;
 
+  if (varRes.status === 'matched') {
+    tags.push(`✅ Real SKU: ${varRes.matchedVariantName}`);
+    if (varRes.isBaitCard) {
+      tags.push('⚠️ Bait Card');
+    }
+  }
+
   // Base value score from discount vs market price.
   let discountPct = null;
   if (marketPrice != null && marketPrice > 0) {
     discountPct = (marketPrice - priceInfo.price) / marketPrice;
     score += Math.round(discountPct * 100);
+  }
+
+  if (needsOptionCheck) {
+    warnings.push('check-options');
+    score -= 18;
   }
 
   // Bait-range penalty (when upper SKU price was resolved, still warn & penalize).
@@ -4282,6 +5173,10 @@ function evaluateCandidate(
     isPreferred,
     scamDampened,
     needsEnrichment,
+    needsOptionCheck,
+    matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
+    isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
+    cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,
     warnings,
     signals: {
       ...(profileSignals || {}),
@@ -4292,6 +5187,10 @@ function evaluateCandidate(
       soldCount,
       isOverseas: isImport,
       supportsBackgroundFetch,
+      needsOptionCheck,
+      matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
+      isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
+      cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,
     },
     evaluatedAt: now,
   };
@@ -4474,6 +5373,7 @@ function evaluatePool(snaps, enrichCache, profile = {}, state = {}, adapterCapab
       dynamicTargetsSeen.add(targetId);
       if (
         ev.priceValue > 0 &&
+        !ev.needsOptionCheck &&
         !ev.priceInfo?.isBaitRange &&
         !ev.priceInfo?.isPlaceholder
       ) {
@@ -4619,6 +5519,9 @@ Object.defineProperty(exports, "saveState", { enumerable: true, get: () => saveS
 Object.defineProperty(exports, "loadEnrichCache", { enumerable: true, get: () => loadEnrichCache });
 Object.defineProperty(exports, "saveEnrichCache", { enumerable: true, get: () => saveEnrichCache });
 Object.defineProperty(exports, "hydrateFromExtensionStorage", { enumerable: true, get: () => hydrateFromExtensionStorage });
+Object.defineProperty(exports, "watchEnrichCache", { enumerable: true, get: () => watchEnrichCache });
+Object.defineProperty(exports, "savePoolSnapshot", { enumerable: true, get: () => savePoolSnapshot });
+Object.defineProperty(exports, "loadPoolSnapshot", { enumerable: true, get: () => loadPoolSnapshot });
 /**
  * Persistent state and TTL-bounded enrichment cache storage for userscript,
  * MV3 extension `chrome.storage.local`, browser `localStorage`, and Node test environments.
@@ -4629,6 +5532,7 @@ const MAX_CACHE_ITEMS = 500;
 
 const STATE_KEY = 'mds:state:v1';
 const ENRICH_CACHE_KEY = 'mds:enrichCache:v1';
+const POOL_SNAPSHOT_PREFIX = 'mds:pool:v1:';
 
 const memoryStore = new Map();
 
@@ -4737,6 +5641,8 @@ function getDefaultState() {
     maxPrice: 24000,
     scrollSec: 25,
     maxDescReads: 120,
+    maxPages: 5,
+    autoCloseVerifiedTabs: false,
     localZones: '',
     homeCity: '',
     safeOnly: false,
@@ -5035,6 +5941,163 @@ function hydrateFromExtensionStorage(callback) {
       finish({});
     }
   });
+}
+
+/**
+ * Subscribe to cross-tab enrichment cache updates via userscript `GM_addValueChangeListener`,
+ * MV3 `chrome.storage.onChanged`, and `window.addEventListener('storage')`.
+ *
+ * @param {(cache: Record<string, object>) => void} onChange
+ * @returns {() => void} Unsubscribe cleanup function.
+ */
+function watchEnrichCache(onChange) {
+  if (typeof onChange !== 'function') {
+    return () => {};
+  }
+
+  const cleanups = [];
+
+  if (typeof globalThis.GM_addValueChangeListener === 'function') {
+    try {
+      const listenerId = globalThis.GM_addValueChangeListener(
+        ENRICH_CACHE_KEY,
+        (_name, _oldValue, newValue, remote) => {
+          if (remote === false) return;
+          onChange(parseCachePayload(newValue));
+        }
+      );
+      cleanups.push(() => {
+        if (typeof globalThis.GM_removeValueChangeListener === 'function' && listenerId != null) {
+          globalThis.GM_removeValueChangeListener(listenerId);
+        }
+      });
+    } catch {
+      // Ignore userscript listener registration errors.
+    }
+  }
+
+  try {
+    if (
+      typeof globalThis.chrome !== 'undefined' &&
+      globalThis.chrome?.storage?.onChanged &&
+      typeof globalThis.chrome.storage.onChanged.addListener === 'function'
+    ) {
+      const extListener = (changes, areaName) => {
+        if (areaName && areaName !== 'local') return;
+        if (!changes || !Object.prototype.hasOwnProperty.call(changes, ENRICH_CACHE_KEY)) return;
+        const parsed = parseCachePayload(changes[ENRICH_CACHE_KEY]?.newValue);
+        try {
+          writeRaw(ENRICH_CACHE_KEY, JSON.stringify(parsed));
+        } catch {
+          // Ignore local mirror write failure.
+        }
+        onChange(parsed);
+      };
+      globalThis.chrome.storage.onChanged.addListener(extListener);
+      cleanups.push(() => {
+        try {
+          globalThis.chrome?.storage?.onChanged?.removeListener?.(extListener);
+        } catch {
+          // Ignore listener removal errors.
+        }
+      });
+    }
+  } catch {
+    // Ignore extension storage listener errors.
+  }
+
+  try {
+    if (
+      typeof globalThis.window !== 'undefined' &&
+      typeof globalThis.window.addEventListener === 'function'
+    ) {
+      const storageListener = (event) => {
+        if (!event || event.key !== ENRICH_CACHE_KEY) return;
+        onChange(parseCachePayload(event.newValue));
+      };
+      globalThis.window.addEventListener('storage', storageListener);
+      cleanups.push(() => {
+        try {
+          globalThis.window?.removeEventListener?.('storage', storageListener);
+        } catch {
+          // Ignore listener removal errors.
+        }
+      });
+    }
+  } catch {
+    // Ignore window storage listener errors.
+  }
+
+  return () => {
+    for (const cleanup of cleanups) {
+      try {
+        cleanup();
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+  };
+}
+
+function getSessionStorage() {
+  try {
+    if (
+      typeof globalThis.sessionStorage !== 'undefined' &&
+      typeof globalThis.sessionStorage.getItem === 'function' &&
+      typeof globalThis.sessionStorage.setItem === 'function'
+    ) {
+      return globalThis.sessionStorage;
+    }
+  } catch {
+    // Ignore restricted sessionStorage access (e.g., sandboxed iframe or Node).
+  }
+  return null;
+}
+
+function getPoolSnapshotKey(key) {
+  const raw = key == null ? '' : String(key).trim();
+  if (!raw) return `${POOL_SNAPSHOT_PREFIX}default`;
+  return raw.startsWith('mds:') ? raw : `${POOL_SNAPSHOT_PREFIX}${raw}`;
+}
+
+/**
+ * Save a multi-page listing pool snapshot into `sessionStorage` so collection
+ * survives page reloads. Gracefully no-ops when `sessionStorage` is unavailable.
+ *
+ * @param {string} key
+ * @param {Array<any>|Map<any, any>|object} entries
+ * @returns {boolean}
+ */
+function savePoolSnapshot(key, entries) {
+  const ss = getSessionStorage();
+  if (!ss) return false;
+  try {
+    const payload = entries instanceof Map ? [...entries.entries()] : (entries ?? []);
+    ss.setItem(getPoolSnapshotKey(key), JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Load a previously saved multi-page listing pool snapshot from `sessionStorage`.
+ * Returns `[]` when unavailable, missing, or malformed.
+ *
+ * @param {string} key
+ * @returns {Array<any>|object}
+ */
+function loadPoolSnapshot(key) {
+  const ss = getSessionStorage();
+  if (!ss) return [];
+  try {
+    const raw = ss.getItem(getPoolSnapshotKey(key));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return parsed ?? [];
+  } catch {
+    return [];
+  }
 }
 
   },
@@ -5461,20 +6524,270 @@ function formatEnum(value, labels) {
 }
 
   },
+  "core/variations.js": function (__require, exports, module) {
+Object.defineProperty(exports, "COMPETING_GPU_RE", { enumerable: true, get: () => COMPETING_GPU_RE });
+Object.defineProperty(exports, "ACCESSORY_OPTION_RE", { enumerable: true, get: () => ACCESSORY_OPTION_RE });
+Object.defineProperty(exports, "resolveMatchingVariations", { enumerable: true, get: () => resolveMatchingVariations });
+/**
+ * SKU / variation price resolution for multi-option marketplace listings
+ * (e.g., Shopee/Lazada "bait card" listings where the hero image/title shows
+ * a flagship model while the cheapest option is a lower-tier model or accessory).
+ */
+
+const { normalizeText, hasUnnegatedPattern } = __require("core/text.js");
+const { compileUserPattern } = __require("core/rules.js");
+
+const COMPETING_GPU_RE =
+  /\b(?:gt\s*\d{3,4}|gtx\s*\d{3,4}(?:\s*(?:ti|super))?|rtx\s*[2345]\d{3}(?:\s*(?:ti|super))?|rx\s*[45679]\d{2,3}(?:\s*(?:xt|xtx|gre))?|arc\s*[ab]\d{3})\b/i;
+
+const ACCESSORY_OPTION_RE =
+  /(?:พัดลม|สายไฟ|กล่องเปล่า|เฉพาะกล่อง|ซิงค์|ขาตั้ง|เคส|ฟิล์ม|น็อต|cable|fan\s*only|bracket|riser|waterblock|box\s*only|dummy|cooler\s*only)/i;
+
+function toNonGlobalRegex(raw) {
+  if (!raw) return null;
+  if (raw instanceof RegExp) {
+    const flags = raw.flags.replace(/[gy]/g, '');
+    return new RegExp(raw.source, flags.includes('i') ? flags : `${flags}i`);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return compileUserPattern(raw).regex;
+  }
+  return null;
+}
+
+function toRegexList(raw) {
+  if (!raw) return [];
+  const arr = Array.isArray(raw) ? raw : [raw];
+  const out = [];
+  for (const entry of arr) {
+    const re = toNonGlobalRegex(entry);
+    if (re) out.push(re);
+  }
+  return out;
+}
+
+function getItemPatterns(item) {
+  if (!item || typeof item !== 'object') return [];
+  const raw = item.patterns ?? item.re ?? item.regex ?? item.pattern;
+  return toRegexList(raw);
+}
+
+function testAnyRegex(regexList, rawText, normText) {
+  for (const re of regexList) {
+    if (re.test(rawText) || (normText && re.test(normText))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizeModels(models) {
+  const rawEntries = [];
+  for (const m of models) {
+    if (!m || typeof m !== 'object') continue;
+    const rawPrice =
+      typeof m.price === 'number'
+        ? m.price
+        : Number(m.price ?? m.priceValue ?? m.priceAmount);
+    if (!Number.isFinite(rawPrice) || rawPrice <= 0) continue;
+
+    const rawStock = m.stock !== undefined ? m.stock : m.normal_stock;
+    let stock = null;
+    if (rawStock !== undefined && rawStock !== null && rawStock !== '') {
+      const parsedStock = Number(rawStock);
+      if (Number.isFinite(parsedStock)) stock = parsedStock;
+    }
+
+    rawEntries.push({
+      modelId: m.modelId ?? m.modelid ?? m.id ?? null,
+      name: String(m.name ?? m.title ?? '').trim(),
+      rawPrice,
+      stock,
+    });
+  }
+
+  // Auto-normalize Shopee 100000x integer prices only if caller didn't already normalize.
+  const usesShopeeMicroUnits = rawEntries.some((entry) => entry.rawPrice >= 1_000_000);
+
+  return rawEntries
+    .map((entry) => {
+      const price = usesShopeeMicroUnits
+        ? Math.round((entry.rawPrice / 100_000) * 100) / 100
+        : entry.rawPrice;
+      return {
+        modelId: entry.modelId,
+        name: entry.name,
+        price,
+        stock: entry.stock,
+      };
+    })
+    .filter((opt) => Number.isFinite(opt.price) && opt.price > 0);
+}
+
+/**
+ * Resolve matching SKU/variation options for a listing and return the cheapest
+ * valid matching option price or a bait rejection result.
+ *
+ * @param {Array<object>|null|undefined} models
+ * @param {object} [profile={}]
+ * @param {object} [state={}]
+ * @param {object|null} [cardItem=null]
+ * @param {string} [baseTitle='']
+ * @returns {object}
+ */
+function resolveMatchingVariations(
+  models,
+  profile = {},
+  state = {},
+  cardItem = null,
+  baseTitle = ''
+) {
+  if (!Array.isArray(models) || models.length === 0) {
+    return { status: 'no_variations' };
+  }
+
+  const options = normalizeModels(models);
+  const inStockOptions = options.filter(
+    (opt) => opt.stock === null || opt.stock === undefined || opt.stock > 0
+  );
+  const cheapestOverallPrice =
+    inStockOptions.length > 0
+      ? Math.min(...inStockOptions.map((opt) => opt.price))
+      : null;
+
+  const catalog = Array.isArray(profile?.catalog)
+    ? profile.catalog
+    : Array.isArray(profile?.items)
+      ? profile.items
+      : Array.isArray(profile?.models)
+        ? profile.models
+        : [];
+  const catalogPatterns = catalog.flatMap(getItemPatterns);
+
+  let hasDistinctModelOptions = false;
+  if (models.length >= 2) {
+    for (const m of models) {
+      const optName = String(m?.name ?? m?.title ?? '').trim();
+      if (!optName) continue;
+      const normName = normalizeText(optName);
+      if (
+        COMPETING_GPU_RE.test(optName) ||
+        COMPETING_GPU_RE.test(normName) ||
+        ACCESSORY_OPTION_RE.test(optName) ||
+        ACCESSORY_OPTION_RE.test(normName) ||
+        catalogPatterns.some((pat) => hasUnnegatedPattern(normName, pat))
+      ) {
+        hasDistinctModelOptions = true;
+        break;
+      }
+    }
+  }
+
+  const extraExc = toNonGlobalRegex(state?.extraExclude);
+  const extraInc = toNonGlobalRegex(state?.extraInclude);
+  const customRequire = toNonGlobalRegex(profile?.customRequireRe);
+  const excludeCtxList = toRegexList(profile?.excludeContextRe);
+
+  const cardPatterns = getItemPatterns(cardItem);
+  const matchedOptions = [];
+  const outOfStockMatches = [];
+
+  for (const opt of options) {
+    const optName = opt.name;
+    const normOptName = normalizeText(optName);
+
+    // Reject accessory/exclusion options before matching.
+    if (
+      ACCESSORY_OPTION_RE.test(optName) ||
+      ACCESSORY_OPTION_RE.test(normOptName) ||
+      (extraExc && (extraExc.test(optName) || extraExc.test(normOptName))) ||
+      (excludeCtxList.length > 0 && testAnyRegex(excludeCtxList, optName, normOptName))
+    ) {
+      continue;
+    }
+
+    // When distinct model options exist, test option name ONLY so a flagship
+    // baseTitle (e.g. "RTX 4060") cannot let "GTX 1060 3GB" pass.
+    const rawTestText = hasDistinctModelOptions
+      ? optName
+      : `${optName} ${baseTitle || ''}`.trim();
+    const normTestText = normalizeText(rawTestText);
+    if (!normTestText) continue;
+
+    let matchesTarget = true;
+    if (cardPatterns.length > 0) {
+      matchesTarget = cardPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
+    } else if (hasDistinctModelOptions && catalogPatterns.length > 0) {
+      matchesTarget = catalogPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
+    } else if (catalogPatterns.length > 0) {
+      matchesTarget = catalogPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
+    }
+    if (!matchesTarget) continue;
+
+    if (extraInc && !hasUnnegatedPattern(normTestText, extraInc)) {
+      continue;
+    }
+    if (customRequire && !hasUnnegatedPattern(normTestText, customRequire)) {
+      continue;
+    }
+
+    if (opt.stock === 0) {
+      outOfStockMatches.push(opt);
+      continue;
+    }
+
+    matchedOptions.push(opt);
+  }
+
+  if (matchedOptions.length > 0) {
+    matchedOptions.sort((a, b) => a.price - b.price);
+    const bestOption = matchedOptions[0];
+    return {
+      status: 'matched',
+      bestOption,
+      matchedOptions,
+      outOfStockMatches,
+      realPrice: bestOption.price,
+      matchedVariantName: bestOption.name,
+      cheapestOverallPrice,
+      isBaitCard:
+        cheapestOverallPrice !== null && cheapestOverallPrice < bestOption.price * 0.85,
+    };
+  }
+
+  if (models.length >= 2 && hasDistinctModelOptions) {
+    return {
+      status: 'bait_no_match',
+      outOfStockMatches,
+      availableSummary: models
+        .slice(0, 6)
+        .map((m) => m?.name)
+        .filter(Boolean)
+        .join(', '),
+      cheapestOverallPrice,
+    };
+  }
+
+  return { status: 'no_variations' };
+}
+
+  },
   "main.js": function (__require, exports, module) {
 Object.defineProperty(exports, "initMarketplaceDealSniper", { enumerable: true, get: () => initMarketplaceDealSniper });
 const { detectAdapter } = __require("adapters/index.js");
 const { getProfile, PROFILES } = __require("profiles/index.js");
-const { loadState, saveState, loadEnrichCache, saveEnrichCache, hydrateFromExtensionStorage } = __require("core/storage.js");
+const { loadState, saveState, loadEnrichCache, saveEnrichCache, hydrateFromExtensionStorage, watchEnrichCache, loadPoolSnapshot, savePoolSnapshot } = __require("core/storage.js");
 const { evaluateCandidate, estimatePrelimPriority, classifyCandidate, sortEvaluated, dedupeEvaluated } = __require("core/scorer.js");
 const scorerModule = __require("core/scorer.js");
 const { matchCatalogItem } = __require("core/matcher.js");
 const { resolveEffectivePrice } = __require("core/pricing.js");
 const { compileUserPattern, computeTrimmedMedian } = __require("core/rules.js");
+const { formatEnum } = __require("core/text.js");
 const { createPanel } = __require("ui/panel.js");
 const { createModal } = __require("ui/modal.js");
 
 const BADGE_CLASS = 'mds-card-badge';
+const BANNER_ID = 'mds-pdp-banner';
 
 function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -5488,9 +6801,8 @@ function buildEffectiveProfile(state) {
     const base = getProfile(state.profileId, state);
     if (!base || state.profileId === 'custom') return base;
 
-    const incRaw = String(state.extraInclude || '').trim();
     const excRaw = String(state.extraExclude || '').trim();
-    if (!incRaw && !excRaw) return base;
+    if (!excRaw) return base;
 
     const copy = {
         ...base,
@@ -5499,28 +6811,9 @@ function buildEffectiveProfile(state) {
         catalog: Array.isArray(base.catalog) ? [...base.catalog] : undefined,
     };
 
-    if (excRaw) {
-        const compiledExc = compileUserPattern(excRaw);
-        if (compiledExc && compiledExc.regex) {
-            copy.rejectionRules.push({ reason: 'extra-exclude', re: compiledExc.regex });
-        }
-    }
-
-    if (incRaw) {
-        const compiledInc = compileUserPattern(incRaw);
-        if (compiledInc && compiledInc.regex) {
-            const extraItem = {
-                id: 'extra_include_override',
-                name: incRaw,
-                tier: 1,
-                specScore: 75,
-                fairPrice: null,
-                patterns: [compiledInc.regex],
-            };
-            if (Array.isArray(copy.models)) copy.models.push(extraItem);
-            else if (Array.isArray(copy.catalog)) copy.catalog.push(extraItem);
-            else copy.catalog = [extraItem];
-        }
+    const compiledExc = compileUserPattern(excRaw);
+    if (compiledExc && compiledExc.regex) {
+        copy.rejectionRules.push({ reason: 'extra-exclude', re: compiledExc.regex });
     }
 
     return copy;
@@ -5551,6 +6844,11 @@ function buildCandidate(snap, enrichCache) {
         rating: cached?.rating ?? snap.rating ?? null,
         ratingCount: cached?.ratingCount ?? snap.ratingCount ?? null,
         soldCount: cached?.soldCount ?? snap.soldCount ?? null,
+        models: Array.isArray(cached?.models) && cached.models.length > 0 ? cached.models : (snap.models ?? null),
+        tierVariations: Array.isArray(cached?.tierVariations) && cached.tierVariations.length > 0
+            ? cached.tierVariations
+            : (snap.tierVariations ?? null),
+        needsOptionCheck: Boolean(cached?.needsOptionCheck ?? snap.needsOptionCheck),
         enriched: isEnriched,
     };
 }
@@ -5656,7 +6954,26 @@ function updateLiveDomCards(adapter, matches, killed, state) {
             const disc = match.discountPct != null
                 ? ` (${match.discountPct >= 0 ? '-' : '+'}${Math.abs(Math.round(match.discountPct * 100))}%)`
                 : '';
-            badge.textContent = `★${Math.round(match.score || 0)} ${match.tier}${disc}`;
+
+            if (match.matchedVariantName) {
+                const variant = match.matchedVariantName;
+                const modelName = match.model?.name || match.match?.name || '';
+                const priceStr = match.price != null
+                    ? `฿${Math.round(match.price).toLocaleString('en-US')}`
+                    : 'N/A';
+                const baitPart = (match.isBaitCard && match.cheapestOverallPrice != null)
+                    ? ` (card ฿${Math.round(match.cheapestOverallPrice).toLocaleString('en-US')})`
+                    : '';
+                const optLabel = (!modelName || variant.toLowerCase().includes(modelName.toLowerCase()))
+                    ? variant
+                    : `${modelName} · ${variant}`;
+                badge.textContent = `★${Math.round(match.score || 0)} • Real ${optLabel}: ${priceStr}${baitPart}`;
+            } else if (match.needsOptionCheck) {
+                badge.textContent = `★${Math.round(match.score || 0)} ${match.tier} • 🔍 Check Options`;
+            } else {
+                badge.textContent = `★${Math.round(match.score || 0)} ${match.tier}${disc}`;
+            }
+
             Object.assign(badge.style, getTierBadgeStyle(match.tier));
             if (!existingBadge) tile.appendChild(badge);
         } else {
@@ -5680,14 +6997,91 @@ function initMarketplaceDealSniper() {
 
     if (window.__mdsSniperBootstrapped) return window.__mdsSniperBootstrapped;
 
-    let state = loadState();
+    const state = loadState();
+    if (!state.hidePageNonMatchesExplicit && typeof adapter.defaultHideNonMatches === 'boolean') {
+        state.hidePageNonMatches = adapter.defaultHideNonMatches;
+    }
     let enrichCache = loadEnrichCache();
     const collectedPool = new Map();
     let hasRunStep3 = false;
     let lastMatches = [];
     let lastKilled = [];
     let stopSignal = false;
+    let isCollectingPages = false;
     let lastHref = window.location.href;
+    let liveUpdateTimer = null;
+    let pendingBannerPdp = null;
+    let autoCloseScheduled = false;
+    let domReadyInitialized = false;
+
+    function isFeedPage(pathname = window.location.pathname) {
+        return typeof adapter.isFeedPage !== 'function' || adapter.isFeedPage(pathname);
+    }
+
+    function getPoolKey(loc = window.location) {
+        const params = new URLSearchParams(loc?.search || '');
+        params.delete('page');
+        params.sort();
+        return `${adapter.id}:${loc?.pathname || '/'}:${params.toString()}`;
+    }
+
+    let activePoolKey = getPoolKey();
+
+    function restorePoolFromSnapshot(poolKey) {
+        if (!isFeedPage()) return;
+        const entries = loadPoolSnapshot(poolKey);
+        if (!Array.isArray(entries)) return;
+        for (const entry of entries) {
+            if (Array.isArray(entry) && entry.length >= 2) {
+                const [id, snap] = entry;
+                if (id && snap && typeof snap === 'object' && !collectedPool.has(id)) {
+                    collectedPool.set(id, snap);
+                }
+            } else if (entry && typeof entry === 'object' && entry.id && !collectedPool.has(entry.id)) {
+                collectedPool.set(entry.id, entry);
+            }
+        }
+    }
+
+    function persistPoolSnapshot() {
+        if (!isFeedPage()) return;
+        savePoolSnapshot(activePoolKey, Array.from(collectedPool.entries()));
+    }
+
+    function mergeSearchItemsIntoPool(items) {
+        if (!Array.isArray(items) || items.length === 0) return 0;
+        let changed = 0;
+        for (const item of items) {
+            if (!item || !item.id) continue;
+            const existing = collectedPool.get(item.id);
+            const priceStr = item.price || (item.priceMin != null
+                ? (item.priceMax != null && item.priceMax > item.priceMin
+                    ? `฿${item.priceMin} - ฿${item.priceMax}`
+                    : `฿${item.priceMin}`)
+                : (item.priceValue != null ? `฿${item.priceValue}` : 'N/A'));
+            const hasRange = item.priceMin != null && item.priceMax != null && item.priceMin < item.priceMax;
+            const needsOptionCheck = Boolean(item.needsOptionCheck || hasRange || item.hasVariations);
+            if (!existing) {
+                collectedPool.set(item.id, {
+                    ...item,
+                    price: priceStr,
+                    needsOptionCheck,
+                    orderSeen: collectedPool.size,
+                });
+                changed++;
+            } else {
+                collectedPool.set(item.id, {
+                    ...existing,
+                    ...item,
+                    price: item.priceValue != null ? priceStr : (existing.price || priceStr),
+                    needsOptionCheck: Boolean(existing.needsOptionCheck || needsOptionCheck),
+                    orderSeen: existing.orderSeen,
+                });
+                changed++;
+            }
+        }
+        return changed;
+    }
 
     function getCounts() {
         let verified = 0;
@@ -5702,40 +7096,322 @@ function initMarketplaceDealSniper() {
     }
 
     function refreshPanelCounts(note = '') {
+        if (!domReadyInitialized) return;
         panel.updateStats({ ...getCounts(), note });
+    }
+
+    function evaluateCurrentPool() {
+        const profile = buildEffectiveProfile(state);
+        const snaps = Array.from(collectedPool.values());
+        const result = typeof scorerModule.evaluatePool === 'function'
+            ? scorerModule.evaluatePool(snaps, enrichCache, profile, state, adapter)
+            : evaluatePoolFallback(snaps, enrichCache, profile, state, adapter);
+
+        const matches = Array.isArray(result?.ranked)
+            ? result.ranked
+            : (Array.isArray(result?.matches)
+                ? result.matches
+                : (Array.isArray(result) ? result.filter((e) => !e.rejected) : []));
+        const killed = Array.isArray(result?.rejectedLog)
+            ? result.rejectedLog
+            : (Array.isArray(result?.killed)
+                ? result.killed
+                : (Array.isArray(result) ? result.filter((e) => e.rejected) : []));
+
+        return { profile, matches, killed };
+    }
+
+    function scheduleLiveUpdate(note = '') {
+        if (liveUpdateTimer) clearTimeout(liveUpdateTimer);
+        liveUpdateTimer = setTimeout(() => {
+            liveUpdateTimer = null;
+            if (!document.body || !isFeedPage()) return;
+            adapter.harvestVisibleCards(collectedPool, document);
+            const { profile, matches, killed } = evaluateCurrentPool();
+            lastMatches = matches;
+            lastKilled = killed;
+            updateLiveDomCards(adapter, matches, killed, state);
+            refreshPanelCounts(note);
+            if (modal.isOpen()) {
+                const counts = getCounts();
+                modal.update({
+                    matches,
+                    killed,
+                    poolSize: counts.pool,
+                    verifiedCount: counts.verified,
+                    profile,
+                    adapter,
+                });
+            }
+        }, 250);
+    }
+
+    function renderPdpBanner(pdp, ev) {
+        if (!document.body) {
+            pendingBannerPdp = pdp;
+            return;
+        }
+        pendingBannerPdp = null;
+
+        const existing = document.getElementById(BANNER_ID);
+        if (existing) existing.remove();
+
+        const banner = document.createElement('div');
+        banner.id = BANNER_ID;
+
+        let bg = '#14532d';
+        let fg = '#dcfce7';
+        let border = '#4ade80';
+        let message = '';
+
+        if (ev.rejectReason === 'bait-options-no-match') {
+            bg = '#7f1d1d';
+            fg = '#fee2e2';
+            border = '#f87171';
+            message = `❌ BAIT LISTING: No matching in-stock option (available: ${ev.availableSummary || 'none'})`;
+        } else if (!ev.rejected) {
+            const modelName = ev.model?.name || ev.match?.name || ev.title || 'Match';
+            const priceStr = ev.price != null ? `฿${Math.round(ev.price).toLocaleString('en-US')}` : 'N/A';
+            const variantPart = ev.matchedVariantName ? ` (${ev.matchedVariantName})` : '';
+            const baitPart = ev.isBaitCard
+                ? (ev.cheapestOverallPrice != null
+                    ? ` ⚠️ Card showed bait ฿${Math.round(ev.cheapestOverallPrice).toLocaleString('en-US')}`
+                    : ' ⚠️ Card showed bait')
+                : '';
+            message = `✅ Real ${modelName}: ${priceStr}${variantPart}${baitPart}`;
+            if (ev.isBaitCard) {
+                border = '#facc15';
+            }
+        } else {
+            bg = '#78350f';
+            fg = '#fef3c7';
+            border = '#fbbf24';
+            const avail = ev.availableSummary ? ` (available: ${ev.availableSummary})` : '';
+            message = `⚠️ Filtered: ${formatEnum(ev.rejectReason || 'rejected')}${avail}`;
+        }
+
+        Object.assign(banner.style, {
+            position: 'fixed',
+            top: '8px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: '2147483644',
+            maxWidth: 'calc(100vw - 32px)',
+            padding: '8px 14px',
+            borderRadius: '999px',
+            background: bg,
+            color: fg,
+            border: `1px solid ${border}`,
+            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+            fontSize: '12.5px',
+            fontWeight: '700',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            boxShadow: '0 10px 28px rgba(2, 6, 23, 0.55)',
+        });
+
+        const textSpan = document.createElement('span');
+        textSpan.textContent = message;
+        banner.appendChild(textSpan);
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.textContent = '✕';
+        Object.assign(closeBtn.style, {
+            background: 'transparent',
+            border: 'none',
+            color: fg,
+            fontWeight: '700',
+            cursor: 'pointer',
+            fontSize: '13px',
+            padding: '0 2px',
+        });
+        closeBtn.addEventListener('click', () => banner.remove());
+        banner.appendChild(closeBtn);
+
+        if (typeof document.body.prepend === 'function') {
+            document.body.prepend(banner);
+        } else {
+            document.body.appendChild(banner);
+        }
+    }
+
+    function processPdpRecord(pdp) {
+        if (!pdp || !pdp.id) return null;
+        const models = Array.isArray(pdp.models) ? pdp.models : [];
+        const tierVariations = Array.isArray(pdp.tierVariations) ? pdp.tierVariations : [];
+        const hasContent = Boolean(
+            pdp.title || pdp.description || pdp.priceAmount != null || models.length > 0
+        );
+        const record = {
+            ...pdp,
+            status: pdp.status || (hasContent ? 'ok' : 'empty'),
+            models,
+            tierVariations,
+            description: pdp.description || '',
+            priceAmount: pdp.priceAmount ?? null,
+            priceMax: pdp.priceMax ?? pdp.priceAmount ?? null,
+            isSold: Boolean(pdp.isSold),
+            needsOptionCheck: false,
+            cachedAt: Date.now(),
+        };
+
+        enrichCache[pdp.id] = record;
+        enrichCache = saveEnrichCache(enrichCache);
+
+        const existingSnap = collectedPool.get(pdp.id) || {};
+        collectedPool.set(pdp.id, {
+            ...existingSnap,
+            id: pdp.id,
+            url: pdp.url || window.location.href,
+            title: pdp.title || existingSnap.title || `Listing ${pdp.id}`,
+            price: pdp.price || existingSnap.price || (pdp.priceAmount != null ? `฿${pdp.priceAmount}` : 'N/A'),
+            priceValue: pdp.priceAmount ?? existingSnap.priceValue ?? null,
+            priceMax: pdp.priceMax ?? existingSnap.priceMax ?? null,
+            location: pdp.location || existingSnap.location || '',
+            description: pdp.description || existingSnap.description || '',
+            models,
+            tierVariations,
+            needsOptionCheck: false,
+            orderSeen: existingSnap.orderSeen ?? collectedPool.size,
+        });
+
+        const profile = buildEffectiveProfile(state);
+        const cap = { supportsBackgroundFetch: Boolean(adapter.supportsBackgroundFetch) };
+        const ev = evaluateCandidate(collectedPool.get(pdp.id), record, profile, state, cap);
+
+        if (!isFeedPage()) {
+            renderPdpBanner(record, ev);
+            if (
+                state.autoCloseVerifiedTabs &&
+                typeof window.opener !== 'undefined' &&
+                window.opener &&
+                !autoCloseScheduled &&
+                record.status === 'ok'
+            ) {
+                autoCloseScheduled = true;
+                setTimeout(() => {
+                    try { window.close(); } catch {}
+                }, 1200);
+            }
+        }
+
+        refreshPanelCounts('Verified PDP');
+        return record;
+    }
+
+    function onSearchItems(items) {
+        const changed = mergeSearchItemsIntoPool(items);
+        if (changed > 0) {
+            persistPoolSnapshot();
+            scheduleLiveUpdate();
+        }
+    }
+
+    function onPdpData(pdp) {
+        processPdpRecord(pdp);
+    }
+
+    // Install passive network hook IMMEDIATELY at document-start before DOMContentLoaded
+    if (typeof adapter.installNetworkHook === 'function') {
+        adapter.installNetworkHook(onSearchItems, onPdpData);
+    }
+
+    function openListingTab(url) {
+        if (!url) return false;
+        if (typeof GM_openInTab === 'function') {
+            GM_openInTab(url, { active: false, insert: true });
+            return true;
+        }
+        window.open(url, '_blank', 'noopener');
+        return true;
     }
 
     async function runStep1Collect() {
         if (!adapter.isActivePage(window.location.pathname)) return;
         stopSignal = false;
         panel.setBusy(true);
-        const totalSec = Math.max(1, Number(state.scrollSec) || 25);
         const target = adapter.getScrollTarget(document, window);
 
         try {
             adapter.harvestVisibleCards(collectedPool, document);
-            if (typeof adapter.isFeedPage === 'function' && !adapter.isFeedPage(window.location.pathname)) {
+            if (!isFeedPage()) {
                 if (typeof adapter.parseCurrentPdp === 'function') {
-                    const pdp = adapter.parseCurrentPdp(document);
-                    if (pdp && pdp.id) {
-                        collectedPool.set(pdp.id, {
-                            id: pdp.id,
-                            url: pdp.url,
-                            title: pdp.title || `Listing ${pdp.id}`,
-                            price: pdp.price || 'N/A',
-                            priceValue: pdp.priceAmount ?? null,
-                            location: pdp.location || '',
-                            description: pdp.description || '',
-                            orderSeen: collectedPool.size,
-                        });
-                        enrichCache[pdp.id] = { ...pdp, cachedAt: Date.now() };
-                        saveEnrichCache(enrichCache);
-                    }
+                    processPdpRecord(adapter.parseCurrentPdp(document));
                 }
                 refreshPanelCounts('Harvested active PDP');
                 return;
             }
 
+            if (adapter.paginationMode === 'paged') {
+                isCollectingPages = true;
+                const maxPages = Math.max(1, Math.min(25, Number(state.maxPages) || 5));
+
+                for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+                    if (stopSignal) break;
+
+                    // Scroll smoothly down current page to trigger lazy-rendered cards
+                    for (let s = 0; s < 4; s++) {
+                        if (stopSignal) break;
+                        const stepPx = Math.round((window.innerHeight || 800) * 0.85);
+                        if (target === window) {
+                            window.scrollBy(0, stepPx);
+                        } else if (target && typeof target.scrollTop === 'number') {
+                            target.scrollTop += stepPx;
+                        }
+                        adapter.harvestVisibleCards(collectedPool, document);
+                        await sleep(350);
+                    }
+
+                    adapter.harvestVisibleCards(collectedPool, document);
+                    persistPoolSnapshot();
+
+                    if (state.hidePageNonMatches) {
+                        const { matches, killed } = evaluateCurrentPool();
+                        lastMatches = matches;
+                        lastKilled = killed;
+                        updateLiveDomCards(adapter, matches, killed, state);
+                    }
+
+                    refreshPanelCounts(`Collected page ${pageIdx + 1}/${maxPages}`);
+                    if (pageIdx + 1 >= maxPages || stopSignal) break;
+
+                    const prevPage = typeof adapter.getCurrentPageNumber === 'function'
+                        ? adapter.getCurrentPageNumber(document, window)
+                        : (pageIdx + 1);
+                    const prevHref = window.location.href;
+
+                    const moved = typeof adapter.goToNextPage === 'function'
+                        ? adapter.goToNextPage(document)
+                        : false;
+                    if (!moved) break;
+
+                    const waitMs = 1600 + Math.random() * 1000;
+                    const startWait = Date.now();
+                    let pageChanged = false;
+                    while (!stopSignal && (Date.now() - startWait) < waitMs + 2000) {
+                        await sleep(250);
+                        const curPage = typeof adapter.getCurrentPageNumber === 'function'
+                            ? adapter.getCurrentPageNumber(document, window)
+                            : prevPage;
+                        if (curPage !== prevPage || window.location.href !== prevHref) {
+                            pageChanged = true;
+                        }
+                        if (pageChanged && (Date.now() - startWait) >= waitMs) {
+                            break;
+                        }
+                    }
+                    if (!pageChanged && !stopSignal) break;
+                }
+
+                adapter.harvestVisibleCards(collectedPool, document);
+                persistPoolSnapshot();
+                refreshPanelCounts('Paged collect complete');
+                return;
+            }
+
+            const totalSec = Math.max(1, Number(state.scrollSec) || 25);
             const steps = Math.max(1, Math.ceil((totalSec * 1000) / 800));
             for (let i = 0; i < steps; i++) {
                 if (stopSignal) break;
@@ -5750,8 +7426,10 @@ function initMarketplaceDealSniper() {
                 await sleep(800);
             }
             adapter.harvestVisibleCards(collectedPool, document);
+            persistPoolSnapshot();
             refreshPanelCounts('Collect complete');
         } finally {
+            isCollectingPages = false;
             panel.setBusy(false);
         }
     }
@@ -5791,6 +7469,42 @@ function initMarketplaceDealSniper() {
         return [...direct, ...mystery].slice(0, maxReads).map((x) => x.snap);
     }
 
+    function pickOptionVerifyTargets(limit = 3) {
+        const { matches, killed } = evaluateCurrentPool();
+        const isUnverified = (entry) => {
+            if (!entry?.id || !entry?.url) return false;
+            return enrichCache[entry.id]?.status !== 'ok';
+        };
+
+        const picked = [];
+        const seenIds = new Set();
+        const pushUnique = (entry) => {
+            if (picked.length >= limit || !entry?.id || seenIds.has(entry.id)) return;
+            seenIds.add(entry.id);
+            picked.push(entry);
+        };
+
+        for (const m of matches) {
+            if (isUnverified(m) && (m.needsOptionCheck || m.isBaitCard || m.candidate?.needsOptionCheck)) {
+                pushUnique(m);
+            }
+        }
+        for (const m of matches) {
+            if (isUnverified(m)) pushUnique(m);
+        }
+        for (const k of killed) {
+            if (
+                isUnverified(k) &&
+                k.match &&
+                (k.rejectReason === 'below-min-price' || k.rejectReason === 'sku-bait-range') &&
+                (k.candidate?.needsOptionCheck || k.candidate?.isBaitRange)
+            ) {
+                pushUnique(k);
+            }
+        }
+        return picked;
+    }
+
     async function runStep2Verify() {
         stopSignal = false;
         panel.setBusy(true);
@@ -5799,28 +7513,27 @@ function initMarketplaceDealSniper() {
         try {
             if (!adapter.supportsBackgroundFetch) {
                 adapter.harvestVisibleCards(collectedPool, document);
-                if (
-                    typeof adapter.parseCurrentPdp === 'function' &&
-                    typeof adapter.isFeedPage === 'function' &&
-                    !adapter.isFeedPage(window.location.pathname)
-                ) {
-                    const pdp = adapter.parseCurrentPdp(document);
-                    if (pdp && pdp.id) {
-                        collectedPool.set(pdp.id, {
-                            ...(collectedPool.get(pdp.id) || {}),
-                            id: pdp.id,
-                            url: pdp.url,
-                            title: pdp.title || `Listing ${pdp.id}`,
-                            price: pdp.price || 'N/A',
-                            priceValue: pdp.priceAmount ?? null,
-                            location: pdp.location || '',
-                            description: pdp.description || '',
-                        });
-                        enrichCache[pdp.id] = { ...pdp, cachedAt: Date.now() };
-                        saveEnrichCache(enrichCache);
+                if (typeof adapter.parseCurrentPdp === 'function' && !isFeedPage()) {
+                    const rec = processPdpRecord(adapter.parseCurrentPdp(document));
+                    if (rec) {
                         refreshPanelCounts('Parsed active PDP');
                         return;
                     }
+                }
+                if (adapter.supportsOptionVerification) {
+                    const targets = pickOptionVerifyTargets(3);
+                    if (targets.length === 0) {
+                        refreshPanelCounts('All matching candidates already verified');
+                        return;
+                    }
+                    let opened = 0;
+                    for (const entry of targets) {
+                        if (stopSignal) break;
+                        if (openListingTab(entry.url)) opened++;
+                        await sleep(300);
+                    }
+                    refreshPanelCounts(`Opened ${opened} tab(s) — watching live SKU updates...`);
+                    return;
                 }
                 refreshPanelCounts('Passive harvest complete');
                 return;
@@ -5868,19 +7581,8 @@ function initMarketplaceDealSniper() {
 
     function runStep3Evaluate(openDashboard = true) {
         adapter.harvestVisibleCards(collectedPool, document);
-        const profile = buildEffectiveProfile(state);
-        const snaps = Array.from(collectedPool.values());
-
-        const result = typeof scorerModule.evaluatePool === 'function'
-            ? scorerModule.evaluatePool(snaps, enrichCache, profile, state, adapter)
-            : evaluatePoolFallback(snaps, enrichCache, profile, state, adapter);
-
-        const matches = Array.isArray(result?.matches)
-            ? result.matches
-            : (Array.isArray(result) ? result.filter((e) => !e.rejected) : []);
-        const killed = Array.isArray(result?.killed)
-            ? result.killed
-            : (Array.isArray(result) ? result.filter((e) => e.rejected) : []);
+        persistPoolSnapshot();
+        const { profile, matches, killed } = evaluateCurrentPool();
 
         lastMatches = matches;
         lastKilled = killed;
@@ -5919,12 +7621,14 @@ function initMarketplaceDealSniper() {
         state,
         adapter,
         saveState: (s) => {
-            state = saveState(s);
+            const saved = saveState(s);
+            Object.assign(state, saved);
         },
         getCounts,
         onResetPool: () => {
             stopSignal = true;
             collectedPool.clear();
+            savePoolSnapshot(activePoolKey, []);
             lastMatches = [];
             lastKilled = [];
             hasRunStep3 = false;
@@ -5946,7 +7650,8 @@ function initMarketplaceDealSniper() {
     const modal = createModal({
         state,
         saveState: (s) => {
-            state = saveState(s);
+            const saved = saveState(s);
+            Object.assign(state, saved);
         },
         onClearCache: () => {
             enrichCache = {};
@@ -5959,13 +7664,19 @@ function initMarketplaceDealSniper() {
                 state.dismissedIds = Array.isArray(state.dismissedIds) ? state.dismissedIds : [];
                 if (!state.dismissedIds.includes(entry.id)) {
                     state.dismissedIds.push(entry.id);
-                    state = saveState(state);
+                    Object.assign(state, saveState(state));
                 }
             }
             if (hasRunStep3) runStep3Evaluate(true);
         },
         onVerifyOne: async (entry) => {
-            if (!adapter.supportsBackgroundFetch || !entry?.id) return;
+            if (!entry?.id) return;
+            if (!adapter.supportsBackgroundFetch && adapter.supportsOptionVerification) {
+                openListingTab(entry.url);
+                refreshPanelCounts('Opened tab for SKU verification');
+                return;
+            }
+            if (!adapter.supportsBackgroundFetch) return;
             const res = await adapter.fetchListing({ id: entry.id, url: entry.url });
             if (res && (res.status === 'ok' || res.status === 'empty')) {
                 enrichCache[entry.id] = { ...res, cachedAt: Date.now() };
@@ -5987,63 +7698,153 @@ function initMarketplaceDealSniper() {
         panel.setVisible(true);
     }
 
+    function checkActivePdpAndRender() {
+        if (isFeedPage() || typeof adapter.parseCurrentPdp !== 'function') return;
+        const pdp = adapter.parseCurrentPdp(document);
+        if (pdp && pdp.id) {
+            processPdpRecord(pdp);
+        }
+    }
+
     function handleRouteChange() {
         if (window.location.href === lastHref) return;
         lastHref = window.location.href;
-        stopSignal = true;
+
+        const nextPoolKey = getPoolKey();
+        const sameFeedPool = isFeedPage() && nextPoolKey === activePoolKey;
+        if (!isCollectingPages || !sameFeedPool) {
+            stopSignal = true;
+        }
+        if (isFeedPage() && !sameFeedPool) {
+            activePoolKey = nextPoolKey;
+            collectedPool.clear();
+            restorePoolFromSnapshot(activePoolKey);
+            lastMatches = [];
+            lastKilled = [];
+            hasRunStep3 = false;
+        }
         syncRouteState();
+        if (!isFeedPage()) {
+            setTimeout(checkActivePdpAndRender, 800);
+        }
     }
 
-    // Hook SPA navigation
-    const origPushState = window.history.pushState;
-    window.history.pushState = function (...args) {
-        const ret = origPushState.apply(this, args);
-        handleRouteChange();
-        return ret;
-    };
-    const origReplaceState = window.history.replaceState;
-    window.history.replaceState = function (...args) {
-        const ret = origReplaceState.apply(this, args);
-        handleRouteChange();
-        return ret;
-    };
-    window.addEventListener('popstate', handleRouteChange);
-
-    // Debounced passive scroll harvest
-    let scrollTimer = null;
-    window.addEventListener('scroll', () => {
-        if (!adapter.isActivePage(window.location.pathname)) return;
-        if (scrollTimer) clearTimeout(scrollTimer);
-        scrollTimer = setTimeout(() => {
-            const added = adapter.harvestVisibleCards(collectedPool, document);
-            if (added > 0) refreshPanelCounts();
-        }, 450);
-    }, { passive: true });
-
-    // 2.5s mount recovery interval (resists React/Comet full-body re-renders)
-    setInterval(() => {
-        if (adapter.isActivePage(window.location.pathname)) {
-            if (!document.getElementById('mds-sniper-panel')) {
-                panel.mount();
-                panel.updateAdapterContext(adapter, window.location.pathname);
-                panel.setVisible(true);
-                refreshPanelCounts();
+    function whenBodyReady(cb) {
+        if (document.body) {
+            cb();
+            return;
+        }
+        let done = false;
+        let observer = null;
+        const finish = () => {
+            if (done || !document.body) return;
+            done = true;
+            if (observer) {
+                try { observer.disconnect(); } catch {}
+                observer = null;
             }
-        } else if (panel.isVisible()) {
-            panel.setVisible(false);
+            cb();
+        };
+        if (typeof document.addEventListener === 'function') {
+            document.addEventListener('DOMContentLoaded', finish, { once: true });
         }
-    }, 2500);
+        if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+            observer = new MutationObserver(finish);
+            observer.observe(document.documentElement, { childList: true, subtree: true });
+        }
+    }
 
-    // Hydrate from extension storage if available, then mount
-    hydrateFromExtensionStorage(({ state: hydratedState, enrichCache: hydratedCache }) => {
-        if (hydratedState) state = hydratedState;
-        if (hydratedCache) enrichCache = hydratedCache;
-        if (!state.profileId || (!PROFILES[state.profileId] && state.profileId !== 'custom')) {
-            state.profileId = 'smartphones';
-        }
-        syncRouteState();
-        panel.syncFromState();
-        refreshPanelCounts();
+    whenBodyReady(() => {
+        domReadyInitialized = true;
+
+        // Hook SPA navigation
+        const origPushState = window.history.pushState;
+        window.history.pushState = function (...args) {
+            const ret = origPushState.apply(this, args);
+            handleRouteChange();
+            return ret;
+        };
+        const origReplaceState = window.history.replaceState;
+        window.history.replaceState = function (...args) {
+            const ret = origReplaceState.apply(this, args);
+            handleRouteChange();
+            return ret;
+        };
+        window.addEventListener('popstate', handleRouteChange);
+
+        // Debounced passive scroll harvest
+        let scrollTimer = null;
+        window.addEventListener('scroll', () => {
+            if (!adapter.isActivePage(window.location.pathname)) return;
+            if (scrollTimer) clearTimeout(scrollTimer);
+            scrollTimer = setTimeout(() => {
+                const added = adapter.harvestVisibleCards(collectedPool, document);
+                if (added > 0) {
+                    persistPoolSnapshot();
+                    refreshPanelCounts();
+                }
+            }, 450);
+        }, { passive: true });
+
+        // Watch cross-tab enrichCache writes so verified SKU prices update live in search tab
+        watchEnrichCache((updatedCache) => {
+            enrichCache = updatedCache && typeof updatedCache === 'object'
+                ? updatedCache
+                : loadEnrichCache();
+            if (!isFeedPage()) return;
+            const { profile, matches, killed } = evaluateCurrentPool();
+            lastMatches = matches;
+            lastKilled = killed;
+            updateLiveDomCards(adapter, matches, killed, state);
+            refreshPanelCounts('Live SKU updated');
+            if (modal.isOpen()) {
+                const counts = getCounts();
+                modal.update({
+                    matches,
+                    killed,
+                    poolSize: counts.pool,
+                    verifiedCount: counts.verified,
+                    profile,
+                    adapter,
+                });
+            }
+        });
+
+        // 2.5s mount recovery interval (resists React/Comet full-body re-renders)
+        setInterval(() => {
+            if (adapter.isActivePage(window.location.pathname)) {
+                if (!document.getElementById('mds-sniper-panel')) {
+                    panel.mount();
+                    panel.updateAdapterContext(adapter, window.location.pathname);
+                    panel.setVisible(true);
+                    refreshPanelCounts();
+                }
+            } else if (panel.isVisible()) {
+                panel.setVisible(false);
+            }
+        }, 2500);
+
+        restorePoolFromSnapshot(activePoolKey);
+
+        // Hydrate from extension storage if available, then mount
+        hydrateFromExtensionStorage(({ state: hydratedState, enrichCache: hydratedCache }) => {
+            if (hydratedState) Object.assign(state, hydratedState);
+            if (!state.hidePageNonMatchesExplicit && typeof adapter.defaultHideNonMatches === 'boolean') {
+                state.hidePageNonMatches = adapter.defaultHideNonMatches;
+            }
+            if (hydratedCache) enrichCache = hydratedCache;
+            if (!state.profileId || (!PROFILES[state.profileId] && state.profileId !== 'custom')) {
+                state.profileId = 'smartphones';
+            }
+            syncRouteState();
+            panel.syncFromState();
+            refreshPanelCounts();
+            if (pendingBannerPdp) {
+                processPdpRecord(pendingBannerPdp);
+            } else if (!isFeedPage()) {
+                checkActivePdpAndRender();
+            }
+        });
     });
 
     const api = {
@@ -8010,6 +9811,24 @@ function ensureStyles() {
   border: 1px solid rgba(148, 163, 184, 0.2);
   color: #cbd5e1;
 }
+#${MODAL_ID} .mds-tag-real {
+  background: rgba(22, 101, 52, 0.45);
+  border-color: rgba(74, 222, 128, 0.45);
+  color: #dcfce7;
+  font-weight: 700;
+}
+#${MODAL_ID} .mds-tag-bait {
+  background: rgba(154, 52, 18, 0.45);
+  border-color: rgba(251, 146, 60, 0.5);
+  color: #ffedd5;
+  font-weight: 700;
+}
+#${MODAL_ID} .mds-tag-check {
+  background: rgba(7, 89, 133, 0.5);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+  font-weight: 700;
+}
 #${MODAL_ID} .mds-snippet {
   font-size: 11.5px;
   color: #cbd5e1;
@@ -8263,10 +10082,37 @@ function createModal(options = {}) {
                 const snippet = truncateText(cand.description || cand.bodyText || '');
 
                 const tagNodes = [];
+                if (entry.matchedVariantName) {
+                    tagNodes.push(el('span', {
+                        className: 'mds-tag mds-tag-real',
+                        textContent: `✅ Real SKU: ${entry.matchedVariantName}`,
+                    }));
+                }
+                if (entry.isBaitCard) {
+                    const cardNote = entry.cheapestOverallPrice != null
+                        ? ` (card ${formatBaht(entry.cheapestOverallPrice)})`
+                        : '';
+                    tagNodes.push(el('span', {
+                        className: 'mds-tag mds-tag-bait',
+                        textContent: `⚠️ Bait card${cardNote}`,
+                    }));
+                }
+                if (entry.needsOptionCheck) {
+                    tagNodes.push(el('span', {
+                        className: 'mds-tag mds-tag-check',
+                        textContent: '🔍 Check Options',
+                    }));
+                }
                 if (entry.isLocal) tagNodes.push(el('span', { className: 'mds-tag', textContent: '📍 Local' }));
                 if (entry.isMall) tagNodes.push(el('span', { className: 'mds-tag', textContent: '🏬 Mall' }));
                 else if (entry.isPreferred) tagNodes.push(el('span', { className: 'mds-tag', textContent: '⭐ Preferred' }));
-                for (const t of (entry.signals?.tags || [])) {
+
+                const seenTags = new Set();
+                for (const t of [...(entry.tags || []), ...(entry.signals?.tags || [])]) {
+                    if (!t || seenTags.has(t)) continue;
+                    if (entry.matchedVariantName && String(t).startsWith('✅ Real SKU:')) continue;
+                    if (entry.isBaitCard && /^⚠️\s*Bait\s*Card$/i.test(String(t))) continue;
+                    seenTags.add(t);
                     tagNodes.push(el('span', { className: 'mds-tag', textContent: t }));
                 }
                 for (const w of (entry.warnings || [])) {
@@ -8315,6 +10161,26 @@ function createModal(options = {}) {
                         },
                     });
                     cardButtons.push(verifyBtn);
+                } else if (adapter && adapter.supportsOptionVerification) {
+                    const verifyOptBtn = el('button', {
+                        type: 'button',
+                        className: 'mds-btn mds-btn-accent',
+                        textContent: '🔍 Verify',
+                        onClick: async () => {
+                            if (typeof onVerifyOne === 'function') {
+                                await onVerifyOne(entry);
+                            } else if (entry?.url) {
+                                if (typeof GM_openInTab === 'function') {
+                                    GM_openInTab(entry.url, { active: false, insert: true });
+                                } else {
+                                    window.open(entry.url, '_blank', 'noopener,noreferrer');
+                                }
+                            }
+                            verifyOptBtn.textContent = '↗ Opened Tab';
+                            setTimeout(() => { verifyOptBtn.textContent = '🔍 Verify'; }, 1800);
+                        },
+                    });
+                    cardButtons.push(verifyOptBtn);
                 }
 
                 cardButtons.push(el('button', {
@@ -8904,10 +10770,50 @@ function createPanel(options = {}) {
         }
     }
 
+    function isPagedSite() {
+        return currentAdapter?.paginationMode === 'paged';
+    }
+
+    function syncStep1Button() {
+        const btn = refs.step1Btn;
+        if (!btn) return;
+        if (isPagedSite()) {
+            const pages = Math.min(25, Math.max(1, Number(state.maxPages) || 5));
+            btn.textContent = `1️⃣ Collect ${pages} Pages`;
+        } else {
+            const sec = Math.max(1, Number(state.scrollSec) || 25);
+            btn.textContent = `1️⃣ Collect (${sec}s Scroll)`;
+        }
+    }
+
+    function syncPaginationUi() {
+        const paged = isPagedSite();
+        if (refs.scrollOrPagesLabel) {
+            refs.scrollOrPagesLabel.textContent = paged ? 'Pages' : 'Sec';
+        }
+        if (refs.scrollSec) {
+            if (paged) {
+                refs.scrollSec.min = '1';
+                refs.scrollSec.max = '25';
+                refs.scrollSec.value = String(Math.min(25, Math.max(1, Number(state.maxPages) || 5)));
+            } else {
+                refs.scrollSec.min = '1';
+                refs.scrollSec.max = '300';
+                refs.scrollSec.value = String(Math.max(1, Number(state.scrollSec) || 25));
+            }
+        }
+        if (refs.autoCloseRow) {
+            const showAutoClose = paged || Boolean(currentAdapter?.supportsOptionVerification);
+            refs.autoCloseRow.style.display = showAutoClose ? 'flex' : 'none';
+        }
+        syncStep1Button();
+    }
+
     function syncStep2Button() {
         const btn = refs.step2Btn;
         if (!btn) return;
         const supportsFetch = Boolean(currentAdapter && currentAdapter.supportsBackgroundFetch);
+        const supportsOptionVerify = Boolean(currentAdapter && currentAdapter.supportsOptionVerification);
         const isPdp = Boolean(
             currentAdapter &&
             typeof currentAdapter.isFeedPage === 'function' &&
@@ -8920,6 +10826,9 @@ function createPanel(options = {}) {
         } else if (isPdp) {
             btn.disabled = busy;
             btn.textContent = '2️⃣ Read Active PDP';
+        } else if (supportsOptionVerify) {
+            btn.disabled = busy;
+            btn.textContent = '2️⃣ Verify Options (Open 3 Tabs)';
         } else {
             btn.disabled = true;
             btn.textContent = '2️⃣ Verify Details (Passive on this site)';
@@ -8931,7 +10840,6 @@ function createPanel(options = {}) {
         if (refs.profileSelect) refs.profileSelect.value = state.profileId || 'smartphones';
         if (refs.minPrice) refs.minPrice.value = state.minPrice ?? '';
         if (refs.maxPrice) refs.maxPrice.value = state.maxPrice ?? '';
-        if (refs.scrollSec) refs.scrollSec.value = state.scrollSec ?? 25;
         if (refs.maxRead) refs.maxRead.value = state.maxDescReads ?? 120;
         if (refs.localZones) {
             refs.localZones.value = Array.isArray(state.localZones)
@@ -8979,9 +10887,11 @@ function createPanel(options = {}) {
         if (refs.allowImport) refs.allowImport.checked = Boolean(state.allowImport);
         if (refs.hideDupes) refs.hideDupes.checked = Boolean(state.hideDupes);
         if (refs.hideNonMatching) refs.hideNonMatching.checked = Boolean(state.hidePageNonMatches);
+        if (refs.autoCloseTabs) refs.autoCloseTabs.checked = Boolean(state.autoCloseVerifiedTabs);
 
         applyMinimizedUi();
         syncDrawerVisibility();
+        syncPaginationUi();
         syncStep2Button();
     }
 
@@ -9108,14 +11018,22 @@ function createPanel(options = {}) {
                 if (typeof onStateChange === 'function') onStateChange('budget');
             },
         });
+        refs.scrollOrPagesLabel = el('span', {
+            textContent: isPagedSite() ? 'Pages' : 'Sec',
+        });
         refs.scrollSec = el('input', {
             type: 'number',
             className: 'mds-input',
             min: '1',
-            max: '300',
+            max: isPagedSite() ? '25' : '300',
             onInput: (e) => {
                 const n = Number(e.target.value);
-                state.scrollSec = Number.isFinite(n) && n >= 1 ? Math.round(n) : 25;
+                if (isPagedSite()) {
+                    state.maxPages = Number.isFinite(n) && n >= 1 ? Math.min(25, Math.round(n)) : 5;
+                } else {
+                    state.scrollSec = Number.isFinite(n) && n >= 1 ? Math.round(n) : 25;
+                }
+                syncStep1Button();
                 persist();
             },
         });
@@ -9134,7 +11052,7 @@ function createPanel(options = {}) {
         const configRow = el('div', { className: 'mds-grid-4' }, [
             el('label', { className: 'mds-label' }, ['Min ฿', refs.minPrice]),
             el('label', { className: 'mds-label' }, ['Max ฿', refs.maxPrice]),
-            el('label', { className: 'mds-label' }, ['Sec', refs.scrollSec]),
+            el('label', { className: 'mds-label' }, [refs.scrollOrPagesLabel, refs.scrollSec]),
             el('label', { className: 'mds-label' }, ['MaxRead', refs.maxRead]),
         ]);
 
@@ -9453,17 +11371,24 @@ function createPanel(options = {}) {
         const tSafe = makeToggle('Safe only (Local / Mall / Shop+COD)', 'safeOnly');
         const tImport = makeToggle('Allow Import / CN ROM', 'allowImport');
         const tDupes = makeToggle('Auto-hide duplicates', 'hideDupes');
-        const tHide = makeToggle('Hide non-matching cards on page', 'hidePageNonMatches');
+        const tHide = makeToggle('Hide non-matching cards on page', 'hidePageNonMatches', () => {
+            state.hidePageNonMatchesExplicit = true;
+            persist();
+        });
+        const tAutoClose = makeToggle('Auto-close verified tabs', 'autoCloseVerifiedTabs');
         refs.safeOnly = tSafe.cb;
         refs.allowImport = tImport.cb;
         refs.hideDupes = tDupes.cb;
         refs.hideNonMatching = tHide.cb;
+        refs.autoCloseTabs = tAutoClose.cb;
+        refs.autoCloseRow = tAutoClose.row;
 
         const togglesWrap = el('div', { className: 'mds-toggles' }, [
             tSafe.row,
             tImport.row,
             tDupes.row,
             tHide.row,
+            tAutoClose.row,
         ]);
 
         // Pipeline buttons
@@ -9555,6 +11480,7 @@ function createPanel(options = {}) {
         if (refs.adapterBadge) {
             refs.adapterBadge.textContent = currentAdapter?.badge || currentAdapter?.name || 'Marketplace';
         }
+        syncPaginationUi();
         syncStep2Button();
     }
 

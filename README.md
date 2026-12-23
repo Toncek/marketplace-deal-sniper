@@ -26,8 +26,17 @@ Instead of forcing a trade-off between quick sharing and a polished browser expe
 
 ### Option 1: 1-Click Userscript (Tampermonkey / Violentmonkey)
 1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
-2. Click the raw script link to install with auto-updates:
-   **[Install `marketplace-deal-sniper.user.js`](https://raw.githubusercontent.com/Toncek/marketplace-deal-sniper/main/dist/marketplace-deal-sniper.user.js)**
+2. Choose either the **All-in-One** bundle or a lightweight **Standalone Per-Marketplace Userscript** (bundles only that site's adapter):
+
+#### Standalone Per-Marketplace Userscripts
+
+| Script | Scope | 1-Click Install |
+| :--- | :--- | :--- |
+| **Shopee Deal Sniper** | Shopee (`.co.th`, `.sg`, `.com.my`, `.ph`, `.vn`, `.co.id`, `.tw`, `.com.br`) | [Install `shopee-deal-sniper.user.js`](https://raw.githubusercontent.com/Toncek/marketplace-deal-sniper/main/dist/shopee-deal-sniper.user.js) |
+| **FB Marketplace Deal Sniper** | Facebook Marketplace (`www`, `web`, `m.facebook.com`) | [Install `fb-marketplace-deal-sniper.user.js`](https://raw.githubusercontent.com/Toncek/marketplace-deal-sniper/main/dist/fb-marketplace-deal-sniper.user.js) |
+| **Lazada Deal Sniper** | Lazada (`.co.th`, `.sg`, `.com.my`, `.com.ph`, `.vn`, `.co.id`) | [Install `lazada-deal-sniper.user.js`](https://raw.githubusercontent.com/Toncek/marketplace-deal-sniper/main/dist/lazada-deal-sniper.user.js) |
+| **AliExpress Deal Sniper** | AliExpress (`aliexpress.com`, `aliexpress.us`) | [Install `aliexpress-deal-sniper.user.js`](https://raw.githubusercontent.com/Toncek/marketplace-deal-sniper/main/dist/aliexpress-deal-sniper.user.js) |
+| **Marketplace Deal Sniper (All-in-One)** | All 7 marketplaces (FB, Shopee, Lazada, AliExpress, Kaidee, Carousell, eBay) | [Install `marketplace-deal-sniper.user.js`](https://raw.githubusercontent.com/Toncek/marketplace-deal-sniper/main/dist/marketplace-deal-sniper.user.js) |
 
 ### Option 2: Browser Extension (Manifest V3 — Load Unpacked)
 1. Clone or download this repository (or run `npm run build` locally).
@@ -118,6 +127,14 @@ Custom rules and presets can be saved to cross-site storage or exported/imported
 | **Lazada** | `lazada.co.th`, `.sg`, `.com.my`, `.com.ph`, `.vn`, `.co.id` | Passive (DOM cards + active PDP) | `[data-qa-locator="product-item"]` harvester, LazMall trust boost, rating/sold parsing, Overseas flag, JSON-LD PDP inspection |
 | **AliExpress** | `aliexpress.com`, `*.aliexpress.com`, `aliexpress.us`, `*.aliexpress.us` | Passive (DOM cards + active PDP) | Split price-span joining, landed shipping cost addition, Choice / Official Store / Brand+ badges, rating & sold volume parsing, Welcome deal tagging, JSON-LD PDP inspection |
 | **Kaidee / Carousell / eBay** | `kaidee.com`, `carousell.*`, `ebay.*` | Passive (DOM cards + active PDP) | Semantic listing card harvesting, JSON-LD `@type: Product`/`Offer` & OpenGraph metadata extraction |
+
+### Shopee Multi-Page Pagination & Real SKU/Variation Price Resolution
+
+Shopee search feeds frequently feature `"picture says RTX 4060, cheapest option is GTX 1060"` bait cards (e.g., `฿1,890 - ฿9,490`), where the low headline price belongs to a cheaper option or accessory. The sniper resolves these accurately without scraping protected endpoints or bypassing CAPTCHAs:
+
+1. **Multi-Page Pagination:** During Step 1 on paged marketplaces (Shopee, Lazada, AliExpress), the collector scrolls the current page, harvests cards, and clicks the page's enabled Next button (`goToNextPage`) across up to `maxPages` pages.
+2. **Passive `document-start` API Interception:** Both the userscripts (`@run-at document-start`) and MV3 extension (`"run_at": "document_start"`) wrap `fetch` and `XMLHttpRequest` before Shopee fires its search (`search_items`) and product (`pdp/get_pc`, `item/get`) requests, passively reading the browser's own JSON responses (converting Shopee's `100000x` micro-unit prices and extracting `tier_variations` and `models[]`).
+3. **Tab-Based Option Verification & Cross-Tab Sync:** Unverified multi-option cards below the clean floor receive a `needsOptionCheck` (`check-options`) flag instead of being blindly discarded. Opening candidate product tabs (e.g., via `GM_openInTab`) lets the PDP tab capture exact per-SKU prices and stock, resolve the true matching variant (`resolveMatchingVariations`), reject bait listings whose target SKU is missing or out of stock (`bait-options-no-match`), and live-update the search tab cards and scores automatically via `GM_addValueChangeListener` / storage sync.
 
 ---
 

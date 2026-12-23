@@ -524,6 +524,8 @@ export const facebookMarketplaceAdapter = {
     id: 'facebook_marketplace',
     name: 'Facebook Marketplace',
     badge: 'FB Marketplace',
+    paginationMode: 'scroll',
+    defaultHideNonMatches: false,
     supportsBackgroundFetch: true,
 
     matchesHost(hostname) {

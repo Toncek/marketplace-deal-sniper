@@ -8,6 +8,7 @@ export const MAX_CACHE_ITEMS = 500;
 
 const STATE_KEY = 'mds:state:v1';
 const ENRICH_CACHE_KEY = 'mds:enrichCache:v1';
+const POOL_SNAPSHOT_PREFIX = 'mds:pool:v1:';
 
 const memoryStore = new Map();
 
@@ -116,6 +117,8 @@ export function getDefaultState() {
     maxPrice: 24000,
     scrollSec: 25,
     maxDescReads: 120,
+    maxPages: 5,
+    autoCloseVerifiedTabs: false,
     localZones: '',
     homeCity: '',
     safeOnly: false,
@@ -414,4 +417,161 @@ export function hydrateFromExtensionStorage(callback) {
       finish({});
     }
   });
+}
+
+/**
+ * Subscribe to cross-tab enrichment cache updates via userscript `GM_addValueChangeListener`,
+ * MV3 `chrome.storage.onChanged`, and `window.addEventListener('storage')`.
+ *
+ * @param {(cache: Record<string, object>) => void} onChange
+ * @returns {() => void} Unsubscribe cleanup function.
+ */
+export function watchEnrichCache(onChange) {
+  if (typeof onChange !== 'function') {
+    return () => {};
+  }
+
+  const cleanups = [];
+
+  if (typeof globalThis.GM_addValueChangeListener === 'function') {
+    try {
+      const listenerId = globalThis.GM_addValueChangeListener(
+        ENRICH_CACHE_KEY,
+        (_name, _oldValue, newValue, remote) => {
+          if (remote === false) return;
+          onChange(parseCachePayload(newValue));
+        }
+      );
+      cleanups.push(() => {
+        if (typeof globalThis.GM_removeValueChangeListener === 'function' && listenerId != null) {
+          globalThis.GM_removeValueChangeListener(listenerId);
+        }
+      });
+    } catch {
+      // Ignore userscript listener registration errors.
+    }
+  }
+
+  try {
+    if (
+      typeof globalThis.chrome !== 'undefined' &&
+      globalThis.chrome?.storage?.onChanged &&
+      typeof globalThis.chrome.storage.onChanged.addListener === 'function'
+    ) {
+      const extListener = (changes, areaName) => {
+        if (areaName && areaName !== 'local') return;
+        if (!changes || !Object.prototype.hasOwnProperty.call(changes, ENRICH_CACHE_KEY)) return;
+        const parsed = parseCachePayload(changes[ENRICH_CACHE_KEY]?.newValue);
+        try {
+          writeRaw(ENRICH_CACHE_KEY, JSON.stringify(parsed));
+        } catch {
+          // Ignore local mirror write failure.
+        }
+        onChange(parsed);
+      };
+      globalThis.chrome.storage.onChanged.addListener(extListener);
+      cleanups.push(() => {
+        try {
+          globalThis.chrome?.storage?.onChanged?.removeListener?.(extListener);
+        } catch {
+          // Ignore listener removal errors.
+        }
+      });
+    }
+  } catch {
+    // Ignore extension storage listener errors.
+  }
+
+  try {
+    if (
+      typeof globalThis.window !== 'undefined' &&
+      typeof globalThis.window.addEventListener === 'function'
+    ) {
+      const storageListener = (event) => {
+        if (!event || event.key !== ENRICH_CACHE_KEY) return;
+        onChange(parseCachePayload(event.newValue));
+      };
+      globalThis.window.addEventListener('storage', storageListener);
+      cleanups.push(() => {
+        try {
+          globalThis.window?.removeEventListener?.('storage', storageListener);
+        } catch {
+          // Ignore listener removal errors.
+        }
+      });
+    }
+  } catch {
+    // Ignore window storage listener errors.
+  }
+
+  return () => {
+    for (const cleanup of cleanups) {
+      try {
+        cleanup();
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+  };
+}
+
+function getSessionStorage() {
+  try {
+    if (
+      typeof globalThis.sessionStorage !== 'undefined' &&
+      typeof globalThis.sessionStorage.getItem === 'function' &&
+      typeof globalThis.sessionStorage.setItem === 'function'
+    ) {
+      return globalThis.sessionStorage;
+    }
+  } catch {
+    // Ignore restricted sessionStorage access (e.g., sandboxed iframe or Node).
+  }
+  return null;
+}
+
+function getPoolSnapshotKey(key) {
+  const raw = key == null ? '' : String(key).trim();
+  if (!raw) return `${POOL_SNAPSHOT_PREFIX}default`;
+  return raw.startsWith('mds:') ? raw : `${POOL_SNAPSHOT_PREFIX}${raw}`;
+}
+
+/**
+ * Save a multi-page listing pool snapshot into `sessionStorage` so collection
+ * survives page reloads. Gracefully no-ops when `sessionStorage` is unavailable.
+ *
+ * @param {string} key
+ * @param {Array<any>|Map<any, any>|object} entries
+ * @returns {boolean}
+ */
+export function savePoolSnapshot(key, entries) {
+  const ss = getSessionStorage();
+  if (!ss) return false;
+  try {
+    const payload = entries instanceof Map ? [...entries.entries()] : (entries ?? []);
+    ss.setItem(getPoolSnapshotKey(key), JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Load a previously saved multi-page listing pool snapshot from `sessionStorage`.
+ * Returns `[]` when unavailable, missing, or malformed.
+ *
+ * @param {string} key
+ * @returns {Array<any>|object}
+ */
+export function loadPoolSnapshot(key) {
+  const ss = getSessionStorage();
+  if (!ss) return [];
+  try {
+    const raw = ss.getItem(getPoolSnapshotKey(key));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return parsed ?? [];
+  } catch {
+    return [];
+  }
 }

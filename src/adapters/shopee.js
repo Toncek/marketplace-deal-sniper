@@ -21,6 +21,16 @@ const RATING_RE = /(?:^|\s)([0-4](?:\.\d)|5(?:\.0))(?:\s|$|\/5)/;
 const NOISE_LINE_RE = /^(?:mall|shopee\s*mall|preferred\+?|ร้านแนะนำ|ขายแล้ว.*|[\d.,]+[km]?\+?\s*sold|-\d+%|โค้ดลด.*|ส่งฟรี.*|flash\s*sale)$/i;
 const PRICE_CANDIDATE_RE = /(?:[฿$€£₫₱]|RM|Rp|NT\$|THB|USD)\s*\d[\d,.]*|\d[\d,.]*\s*(?:บาท|฿)/i;
 
+const SHOPEE_SEARCH_API_RE = /\/api\/v4\/(?:search\/search_items|recommend\/)/i;
+const SHOPEE_PDP_API_RE = /\/api\/v(?:4\/(?:pdp\/get_pc|item\/get)|2\/item\/get)/i;
+const SHOPEE_HOOK_KEY = '__mdsShopeeNetworkHook';
+
+export const interceptedSearchMap = new Map();
+export const interceptedPdpMap = new Map();
+const xhrUrlMap = new WeakMap();
+
+const NON_VARIATION_LABEL_RE = /^(?:close|share|like|chat|cart|add\s+to\s+cart|buy\s+now|back|next|prev(?:ious)?|increase|decrease|search|เพิ่มไปยังรถเข็น|ซื้อสินค้า|พูดคุย|ถูกใจ|แชร์|ถัดไป|ก่อนหน้า)$/i;
+
 function getOrigin(doc) {
     if (doc && doc.location && doc.location.origin) return doc.location.origin;
     if (typeof location !== 'undefined' && location.origin) return location.origin;
@@ -214,6 +224,478 @@ function extractShopeeCardSignals(card, link, id, origin) {
     };
 }
 
+function firstPositiveNumber(...values) {
+    for (const v of values) {
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;
+    }
+    for (const v of values) {
+        if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v;
+    }
+    return null;
+}
+
+function normalizeShopeePrice(raw, strictGreater = true) {
+    if (raw === null || raw === undefined || raw === '') return null;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0) return null;
+    if (strictGreater) return num > 100000 ? num / 100000 : num;
+    return num >= 100000 ? num / 100000 : num;
+}
+
+function normalizeTierVariations(rawTiers) {
+    if (!Array.isArray(rawTiers)) return [];
+    return rawTiers
+        .filter((tv) => tv && typeof tv === 'object')
+        .map((tv) => ({
+            name: String(tv.name || '').trim(),
+            options: Array.isArray(tv.options)
+                ? tv.options.map((o) => String(o ?? '').trim()).filter(Boolean)
+                : [],
+        }))
+        .filter((tv) => tv.name || tv.options.length > 0);
+}
+
+function parseApiRating(item) {
+    const ratingObj = item && item.item_rating;
+    const rawStar = ratingObj && typeof ratingObj === 'object'
+        ? ratingObj.rating_star
+        : (item && (item.rating_star ?? item.rating));
+    const star = Number(rawStar);
+    if (!Number.isFinite(star) || star <= 0 || star > 5) return null;
+    return Math.round(star * 100) / 100;
+}
+
+function parseApiSoldCount(item) {
+    const candidates = [
+        item && item.historical_sold,
+        item && item.sold,
+        item && item.item_card_display_sold_count && item.item_card_display_sold_count.historical_sold_count,
+    ];
+    for (const c of candidates) {
+        if (typeof c === 'number' && Number.isFinite(c) && c >= 0) return Math.round(c);
+        if (typeof c === 'string' && c.trim()) {
+            const parsed = parseSoldCount(c);
+            if (parsed !== null) return parsed;
+            const num = Number(c.replace(/,/g, ''));
+            if (Number.isFinite(num) && num >= 0) return Math.round(num);
+        }
+    }
+    return null;
+}
+
+function isBaitPriceRange(min, max) {
+    return Boolean(
+        min != null &&
+        max != null &&
+        min > 0 &&
+        max >= min * 2.8 &&
+        (max - min) >= 1500
+    );
+}
+
+function collectSearchEntries(json) {
+    const raw = [];
+    if (!json || typeof json !== 'object') return raw;
+    if (Array.isArray(json.items)) raw.push(...json.items);
+    if (json.data && typeof json.data === 'object') {
+        if (Array.isArray(json.data.items)) raw.push(...json.data.items);
+        if (Array.isArray(json.data.units)) {
+            for (const u of json.data.units) {
+                if (u && typeof u === 'object') raw.push(u.item || (u.data && u.data.item) || u);
+            }
+        }
+        if (Array.isArray(json.data.sections)) {
+            for (const sec of json.data.sections) {
+                if (!sec || typeof sec !== 'object') continue;
+                if (sec.data && Array.isArray(sec.data.item)) raw.push(...sec.data.item);
+                if (sec.data && Array.isArray(sec.data.items)) raw.push(...sec.data.items);
+                if (Array.isArray(sec.items)) raw.push(...sec.items);
+                if (Array.isArray(sec.units)) {
+                    for (const u of sec.units) {
+                        if (u && typeof u === 'object') raw.push(u.item || (u.data && u.data.item) || u);
+                    }
+                }
+            }
+        }
+    }
+    return raw;
+}
+
+export function parseSearchApiPayload(json, origin) {
+    const entries = collectSearchEntries(json);
+    const baseOrigin = origin || getOrigin();
+    const out = [];
+    const seen = new Set();
+
+    for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const item = (entry.item_basic && typeof entry.item_basic === 'object')
+            ? { ...entry, ...entry.item_basic }
+            : entry;
+        const shopid = item.shopid ?? entry.shopid ?? item.shop_id;
+        const itemid = item.itemid ?? entry.itemid ?? item.item_id;
+        if (!shopid || !itemid) continue;
+
+        const id = `${shopid}_${itemid}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+
+        const rawPrice = firstPositiveNumber(item.price, item.price_min, item.price_before_discount);
+        const rawMin = firstPositiveNumber(item.price_min, rawPrice);
+        const rawMax = firstPositiveNumber(item.price_max, rawMin);
+
+        const priceValue = normalizeShopeePrice(rawPrice, true);
+        const priceMin = normalizeShopeePrice(rawMin, true) ?? priceValue;
+        let priceMax = normalizeShopeePrice(rawMax, true) ?? priceMin;
+        if (priceMin != null && priceMax != null && priceMax < priceMin) {
+            priceMax = priceMin;
+        }
+
+        const isBaitRange = isBaitPriceRange(priceMin, priceMax);
+        const tierVariations = normalizeTierVariations(item.tier_variations);
+        const hasVariations = tierVariations.some((tv) => tv.options.length > 0);
+
+        const rawLocation = String(item.shop_location || item.location || '').trim();
+        const isOfficialMall = Boolean(item.is_official_shop || item.show_official_shop_label);
+        const isPreferredSeller = Boolean(
+            item.shopee_verified ||
+            item.is_preferred_plus_seller ||
+            item.show_shopee_verified_label
+        );
+        const isOverseas = Boolean(
+            item.cb_option === 1 ||
+            item.is_overseas ||
+            item.is_cross_border ||
+            OVERSEAS_RE.test(rawLocation)
+        );
+        const location = rawLocation || (isOverseas ? 'Overseas' : '');
+        const title = normalizeText(item.name || item.title || '') || `Listing ${id}`;
+
+        out.push({
+            id,
+            url: getItemUrl(id, baseOrigin),
+            title,
+            priceValue,
+            priceMin,
+            priceMax,
+            isBaitRange,
+            soldCount: parseApiSoldCount(item),
+            rating: parseApiRating(item),
+            location,
+            isOfficialMall,
+            isPreferredSeller,
+            isOverseas,
+            tierVariations,
+            hasVariations,
+        });
+    }
+
+    return out;
+}
+
+export function parsePdpApiPayload(json, url) {
+    if (!json || typeof json !== 'object') return null;
+    const data = json.data && typeof json.data === 'object' ? json.data : json;
+    const item = (data.item && typeof data.item === 'object')
+        ? data.item
+        : ((json.item && typeof json.item === 'object') ? json.item : data);
+    const shop = (data.shop_detailed && typeof data.shop_detailed === 'object')
+        ? data.shop_detailed
+        : ((data.shop && typeof data.shop === 'object') ? data.shop : {});
+
+    const shopid = item.shopid ?? data.shopid ?? shop.shopid;
+    const itemid = item.itemid ?? data.itemid;
+    let id = (shopid && itemid) ? `${shopid}_${itemid}` : getItemId(url);
+    if (!id && url) {
+        const sMatch = String(url).match(/[?&]shop_?id=(\d+)/i);
+        const iMatch = String(url).match(/[?&]item_?id=(\d+)/i);
+        if (sMatch && iMatch) id = `${sMatch[1]}_${iMatch[1]}`;
+    }
+
+    const title = normalizeText(item.title || item.name || '');
+    const description = String(item.description || data.description || '').trim();
+    if (!id && !title && !description) return null;
+
+    const rawLocation = String(item.shop_location || shop.shop_location || shop.place || item.location || '').trim();
+    const isOfficialMall = Boolean(item.is_official_shop || item.show_official_shop_label || shop.is_official_shop);
+    const isPreferredSeller = Boolean(
+        item.shopee_verified ||
+        item.is_preferred_plus_seller ||
+        item.show_shopee_verified_label ||
+        shop.shopee_verified
+    );
+    const isOverseas = Boolean(
+        item.cb_option === 1 ||
+        item.is_overseas ||
+        item.is_cross_border ||
+        OVERSEAS_RE.test(rawLocation)
+    );
+    const location = rawLocation || (isOverseas ? 'Overseas' : '');
+
+    const tierVariations = normalizeTierVariations(item.tier_variations || data.tier_variations);
+    const rawModels = Array.isArray(item.models)
+        ? item.models
+        : (Array.isArray(data.models) ? data.models : []);
+
+    const models = rawModels
+        .filter((m) => m && typeof m === 'object')
+        .map((m) => {
+            const rawPrice = m.price ?? m.price_before_discount ?? null;
+            const price = rawPrice !== null ? normalizeShopeePrice(rawPrice, false) : null;
+            let name = String(m.name || '').trim();
+            if (!name && m.extinfo && Array.isArray(m.extinfo.tier_index) && tierVariations.length > 0) {
+                name = m.extinfo.tier_index
+                    .map((idx, tierIdx) => tierVariations[tierIdx] && tierVariations[tierIdx].options[idx])
+                    .filter(Boolean)
+                    .join(', ');
+            }
+            const rawStock = m.stock ?? m.normal_stock ?? 0;
+            const stock = Number.isFinite(Number(rawStock)) ? Number(rawStock) : 0;
+            return {
+                modelId: m.modelid ?? m.model_id ?? m.id ?? null,
+                name,
+                price,
+                stock,
+            };
+        });
+
+    const modelPrices = models
+        .map((m) => m.price)
+        .filter((p) => typeof p === 'number' && Number.isFinite(p) && p > 0);
+
+    let priceAmount = null;
+    let priceMax = null;
+    if (modelPrices.length > 0) {
+        priceAmount = Math.min(...modelPrices);
+        priceMax = Math.max(...modelPrices);
+    } else {
+        const rawMin = firstPositiveNumber(item.price_min, item.price, item.price_before_discount);
+        const rawMax = firstPositiveNumber(item.price_max, rawMin);
+        priceAmount = normalizeShopeePrice(rawMin, false);
+        priceMax = normalizeShopeePrice(rawMax, false) ?? priceAmount;
+    }
+    if (priceAmount != null && priceMax != null && priceMax < priceAmount) {
+        priceMax = priceAmount;
+    }
+
+    const itemStatus = String(item.item_status || '').toLowerCase();
+    const isSold = Boolean(
+        itemStatus === 'sold_out' ||
+        itemStatus === 'deleted' ||
+        (models.length > 0 && models.every((m) => m.stock <= 0)) ||
+        (models.length === 0 && typeof item.stock === 'number' && item.stock <= 0)
+    );
+
+    const specs = [];
+    if (item.brand) specs.push(['Brand', String(item.brand).trim()]);
+    const attrs = Array.isArray(item.attributes)
+        ? item.attributes
+        : (Array.isArray(data.attributes) ? data.attributes : []);
+    for (const attr of attrs) {
+        if (attr && attr.name && attr.value) {
+            specs.push([String(attr.name).trim(), String(attr.value).trim()]);
+        }
+    }
+
+    return {
+        id,
+        url: url || (id ? getItemUrl(id, getOrigin()) : ''),
+        title,
+        description,
+        location,
+        isOfficialMall,
+        isPreferredSeller,
+        isOverseas,
+        isSold,
+        models,
+        tierVariations,
+        priceAmount,
+        priceMax,
+        isBaitRange: isBaitPriceRange(priceAmount, priceMax),
+        soldCount: parseApiSoldCount(item),
+        rating: parseApiRating(item),
+        specs,
+    };
+}
+
+function isTrackedShopeeApiUrl(url) {
+    return Boolean(url && (SHOPEE_SEARCH_API_RE.test(url) || SHOPEE_PDP_API_RE.test(url)));
+}
+
+function handleInterceptedApiResponse(url, json, win) {
+    if (!json || typeof json !== 'object') return;
+    let origin = getOrigin();
+    let resolvedUrl = url;
+    try {
+        const base = (win && win.location && win.location.origin) || origin;
+        const parsed = new URL(url, base);
+        origin = parsed.origin;
+        resolvedUrl = parsed.href;
+    } catch {}
+
+    const state = win && win[SHOPEE_HOOK_KEY];
+    const callbacks = (state && state.callbacks) || {};
+
+    if (SHOPEE_SEARCH_API_RE.test(url)) {
+        const items = parseSearchApiPayload(json, origin);
+        for (const item of items) {
+            interceptedSearchMap.set(item.id, item);
+        }
+        if (items.length > 0 && typeof callbacks.onSearchItems === 'function') {
+            try { callbacks.onSearchItems(items); } catch {}
+        }
+    } else if (SHOPEE_PDP_API_RE.test(url)) {
+        const pdp = parsePdpApiPayload(json, resolvedUrl);
+        if (pdp && pdp.id) {
+            interceptedPdpMap.set(pdp.id, pdp);
+            if (typeof callbacks.onPdpData === 'function') {
+                try { callbacks.onPdpData(pdp); } catch {}
+            }
+        }
+    }
+}
+
+export function installNetworkHook(onSearchItems, onPdpData) {
+    const win = typeof unsafeWindow !== 'undefined' ? unsafeWindow : globalThis;
+    if (!win) return;
+
+    const state = win[SHOPEE_HOOK_KEY] || (win[SHOPEE_HOOK_KEY] = { callbacks: {} });
+    state.callbacks = { onSearchItems, onPdpData };
+
+    if (typeof win.fetch === 'function' && !win.fetch.__mdsShopeeHooked) {
+        const origFetch = win.fetch;
+        const hookedFetch = function shopeePassiveFetch(input) {
+            const url = typeof input === 'string'
+                ? input
+                : (input && typeof input.url === 'string' ? input.url : '');
+            const promise = origFetch.apply(this, arguments);
+            if (url && isTrackedShopeeApiUrl(url) && promise && typeof promise.then === 'function') {
+                promise.then((resp) => {
+                    if (!resp || !resp.ok || typeof resp.clone !== 'function') return;
+                    resp.clone().json()
+                        .then((json) => handleInterceptedApiResponse(url, json, win))
+                        .catch(() => {});
+                }).catch(() => {});
+            }
+            return promise;
+        };
+        hookedFetch.__mdsShopeeHooked = true;
+        win.fetch = hookedFetch;
+    }
+
+    const XHR = win.XMLHttpRequest || (typeof XMLHttpRequest !== 'undefined' ? XMLHttpRequest : null);
+    if (XHR && XHR.prototype && !XHR.prototype.__mdsShopeeHooked) {
+        const origOpen = XHR.prototype.open;
+        const origSend = XHR.prototype.send;
+        XHR.prototype.open = function shopeePassiveXhrOpen(_method, url) {
+            try {
+                xhrUrlMap.set(this, typeof url === 'string' ? url : String(url || ''));
+            } catch {}
+            return origOpen.apply(this, arguments);
+        };
+        XHR.prototype.send = function shopeePassiveXhrSend() {
+            try {
+                const url = xhrUrlMap.get(this) || '';
+                if (url && isTrackedShopeeApiUrl(url) && typeof this.addEventListener === 'function') {
+                    this.addEventListener('load', () => {
+                        try {
+                            if (this.status < 200 || this.status >= 300) return;
+                            let json = null;
+                            if (this.responseType === 'json' && this.response && typeof this.response === 'object') {
+                                json = this.response;
+                            } else if (
+                                (!this.responseType || this.responseType === 'text') &&
+                                typeof this.responseText === 'string' &&
+                                this.responseText
+                            ) {
+                                json = JSON.parse(this.responseText);
+                            }
+                            if (json) handleInterceptedApiResponse(url, json, win);
+                        } catch {}
+                    });
+                }
+            } catch {}
+            return origSend.apply(this, arguments);
+        };
+        XHR.prototype.__mdsShopeeHooked = true;
+    }
+}
+
+function getLocationSearch(doc, win) {
+    if (doc && doc.location && typeof doc.location.search === 'string' && doc.location.search) {
+        return doc.location.search;
+    }
+    const href = (doc && doc.location && doc.location.href) || (win && win.location && win.location.href) || '';
+    if (href) {
+        try { return new URL(href).search; } catch {}
+    }
+    if (win && win.location && typeof win.location.search === 'string') {
+        return win.location.search;
+    }
+    return '';
+}
+
+function isElementDisabled(el) {
+    if (!el) return true;
+    if (el.disabled === true) return true;
+    if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('disabled') !== null) return true;
+        if (el.getAttribute('aria-disabled') === 'true') return true;
+        const cls = el.getAttribute('class') || '';
+        if (/\b(?:disabled|shopee-button-solid--disabled)\b/i.test(cls)) return true;
+    }
+    if (el.classList && typeof el.classList.contains === 'function') {
+        if (el.classList.contains('disabled') || el.classList.contains('shopee-button-solid--disabled')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined' ? window : undefined) {
+    const search = getLocationSearch(doc, win);
+    if (search) {
+        const pageParam = new URLSearchParams(search).get('page');
+        if (pageParam !== null && /^\d+$/.test(pageParam)) {
+            return parseInt(pageParam, 10) + 1;
+        }
+    }
+    if (doc && typeof doc.querySelector === 'function') {
+        const activeBtn = doc.querySelector(
+            'nav.shopee-page-controller .shopee-button-solid--primary, .shopee-button-solid--primary, [aria-current="page"], .shopee-page-controller button[aria-current="true"]'
+        );
+        if (activeBtn) {
+            const num = parseInt(String(activeBtn.innerText || activeBtn.textContent || '').trim(), 10);
+            if (Number.isFinite(num) && num >= 1) return num;
+        }
+    }
+    return 1;
+}
+
+function goToNextPage(doc = document) {
+    if (!doc || typeof doc.querySelector !== 'function') return false;
+    const selectors = [
+        'button.shopee-icon-button--right',
+        'button.shopee-button-outline--next',
+        'nav.shopee-page-controller button:last-child',
+        '[aria-label*="next" i]',
+        '[aria-label*="ถัดไป"]',
+    ];
+    let nextBtn = null;
+    for (const sel of selectors) {
+        const candidate = doc.querySelector(sel);
+        if (candidate) {
+            nextBtn = candidate;
+            break;
+        }
+    }
+    if (!nextBtn || isElementDisabled(nextBtn)) return false;
+    if (typeof nextBtn.click === 'function') {
+        nextBtn.click();
+    }
+    return true;
+}
+
 function harvestVisibleCards(collectedPool, doc = document) {
     const root = doc.querySelector('[role="main"]') || doc.body || doc;
     const links = root.querySelectorAll('a[href*="-i."], a[href*="/product/"]');
@@ -229,6 +711,45 @@ function harvestVisibleCards(collectedPool, doc = document) {
         if (!tile) continue;
 
         const cardData = extractShopeeCardSignals(tile, link, id, origin);
+        const apiItem = interceptedSearchMap.get(id);
+
+        if (apiItem) {
+            if (apiItem.priceValue != null) {
+                cardData.priceValue = apiItem.priceValue;
+                cardData.priceMin = apiItem.priceMin;
+                cardData.priceMax = apiItem.priceMax;
+                cardData.isBaitRange = apiItem.isBaitRange;
+                if (cardData.price === 'N/A') {
+                    cardData.price = apiItem.priceMax != null && apiItem.priceMax > apiItem.priceValue
+                        ? `฿${apiItem.priceValue} - ฿${apiItem.priceMax}`
+                        : `฿${apiItem.priceValue}`;
+                }
+            }
+            if (apiItem.title && (!cardData.title || cardData.title.startsWith('Listing '))) {
+                cardData.title = apiItem.title;
+                cardData.nonPriceLines = [apiItem.title];
+            }
+            if (apiItem.soldCount != null) cardData.soldCount = apiItem.soldCount;
+            if (apiItem.rating != null) cardData.rating = apiItem.rating;
+            if (apiItem.location) cardData.location = apiItem.location;
+            if (apiItem.isOfficialMall) cardData.isOfficialMall = true;
+            if (apiItem.isPreferredSeller) cardData.isPreferredSeller = true;
+            if (apiItem.isOverseas) cardData.isOverseas = true;
+            cardData.tierVariations = apiItem.tierVariations || [];
+            cardData.hasVariations = Boolean(apiItem.hasVariations);
+        } else {
+            cardData.priceMin = cardData.priceValue;
+            cardData.tierVariations = [];
+            cardData.hasVariations = Boolean(
+                cardData.priceMin != null &&
+                cardData.priceMax != null &&
+                cardData.priceMin < cardData.priceMax
+            );
+        }
+
+        const hasRange = cardData.priceMin != null && cardData.priceMax != null && cardData.priceMin < cardData.priceMax;
+        cardData.needsOptionCheck = Boolean(hasRange || cardData.hasVariations);
+
         const existing = collectedPool.get(id);
         if (!existing) {
             collectedPool.set(id, {
@@ -237,19 +758,35 @@ function harvestVisibleCards(collectedPool, doc = document) {
             });
             newlyAdded++;
         } else {
-            if (existing.priceValue === null && cardData.priceValue !== null) {
+            if (apiItem && apiItem.priceValue != null) {
                 existing.price = cardData.price;
                 existing.priceValue = cardData.priceValue;
+                existing.priceMin = cardData.priceMin;
+                existing.priceMax = cardData.priceMax;
+                existing.isBaitRange = cardData.isBaitRange;
+            } else if (existing.priceValue === null && cardData.priceValue !== null) {
+                existing.price = cardData.price;
+                existing.priceValue = cardData.priceValue;
+                existing.priceMin = cardData.priceMin;
                 existing.priceMax = cardData.priceMax;
                 existing.isBaitRange = cardData.isBaitRange;
             }
+            if (existing.priceMin === undefined) existing.priceMin = existing.priceValue;
             if (existing.title.startsWith('Listing ') && !cardData.title.startsWith('Listing ')) {
                 existing.title = cardData.title;
                 existing.nonPriceLines = cardData.nonPriceLines;
             }
-            if (!existing.soldCount && cardData.soldCount) existing.soldCount = cardData.soldCount;
-            if (!existing.rating && cardData.rating) existing.rating = cardData.rating;
-            if (!existing.location && cardData.location) existing.location = cardData.location;
+            if (cardData.soldCount != null && (!existing.soldCount || apiItem)) existing.soldCount = cardData.soldCount;
+            if (cardData.rating != null && (!existing.rating || apiItem)) existing.rating = cardData.rating;
+            if (cardData.location && (!existing.location || apiItem)) existing.location = cardData.location;
+            if (cardData.isOfficialMall) existing.isOfficialMall = true;
+            if (cardData.isPreferredSeller) existing.isPreferredSeller = true;
+            if (cardData.isOverseas) existing.isOverseas = true;
+            if (cardData.hasVariations) {
+                existing.hasVariations = true;
+                existing.tierVariations = cardData.tierVariations;
+            }
+            existing.needsOptionCheck = Boolean(existing.needsOptionCheck || cardData.needsOptionCheck);
         }
     }
     return newlyAdded;
@@ -297,6 +834,51 @@ function collectJsonLdProducts(doc) {
     return out;
 }
 
+function extractDomVariations(main) {
+    if (!main || typeof main.querySelectorAll !== 'function') return [];
+    const primary = Array.from(main.querySelectorAll('[role="radiogroup"] button, .product-variation'));
+    const ariaBtns = Array.from(main.querySelectorAll('button[aria-label]'));
+    const seenEl = new Set();
+    const seenNames = new Set();
+    const models = [];
+
+    const collectBtn = (btn, isPrimary) => {
+        if (!btn || seenEl.has(btn)) return;
+        seenEl.add(btn);
+
+        const ariaLabel = typeof btn.getAttribute === 'function' ? (btn.getAttribute('aria-label') || '').trim() : '';
+        const textLabel = (btn.innerText || btn.textContent || '').trim();
+        const name = (ariaLabel || textLabel).replace(/\s+/g, ' ').trim();
+        if (!name) return;
+        if (!isPrimary && NON_VARIATION_LABEL_RE.test(name)) return;
+
+        const key = name.toLowerCase();
+        if (seenNames.has(key)) return;
+        seenNames.add(key);
+
+        const cls = typeof btn.getAttribute === 'function' ? (btn.getAttribute('class') || '') : '';
+        const isDisabled = Boolean(
+            btn.disabled === true ||
+            (typeof btn.getAttribute === 'function' && (
+                btn.getAttribute('disabled') !== null ||
+                btn.getAttribute('aria-disabled') === 'true'
+            )) ||
+            /(?:disabled|sold-?out|out-of-stock|unavailable|product-variation--disabled)/i.test(cls)
+        );
+
+        models.push({
+            modelId: null,
+            name,
+            price: null,
+            stock: isDisabled ? 0 : 1,
+        });
+    };
+
+    for (const btn of primary) collectBtn(btn, true);
+    for (const btn of ariaBtns) collectBtn(btn, false);
+    return models;
+}
+
 function parseCurrentPdp(doc = document) {
     const pathname = (doc && doc.location && doc.location.pathname) ||
         (typeof location !== 'undefined' ? location.pathname : '');
@@ -305,6 +887,7 @@ function parseCurrentPdp(doc = document) {
     const href = (doc && doc.location && doc.location.href) ||
         (typeof location !== 'undefined' ? location.href : pathname);
     const id = getItemId(href);
+    const apiPdp = id ? interceptedPdpMap.get(id) : null;
     const html = doc && doc.documentElement ? doc.documentElement.outerHTML : '';
     const products = collectJsonLdProducts(doc);
 
@@ -381,16 +964,61 @@ function parseCurrentPdp(doc = document) {
         }
     }
 
+    const domModels = extractDomVariations(main);
     const isOfficialMall = MALL_RE.test(pageText);
     const isPreferredSeller = PREFERRED_RE.test(pageText);
     const isOverseas = OVERSEAS_RE.test(pageText);
     const soldCount = parseSoldCount(pageText);
 
+    if (apiPdp) {
+        const finalTitle = apiPdp.title || title;
+        const finalDesc = apiPdp.description || description;
+        const finalAmount = apiPdp.priceAmount !== null ? apiPdp.priceAmount : priceAmount;
+        const finalMax = apiPdp.priceMax !== null ? apiPdp.priceMax : (priceMax ?? finalAmount);
+        const finalModels = apiPdp.models && apiPdp.models.length > 0 ? apiPdp.models : domModels;
+        const finalTiers = apiPdp.tierVariations && apiPdp.tierVariations.length > 0
+            ? apiPdp.tierVariations
+            : (finalModels.length > 0 ? [{ name: 'Option', options: finalModels.map((m) => m.name) }] : []);
+        const finalPrice = price || (finalAmount !== null
+            ? (finalMax !== null && finalMax > finalAmount ? `฿${finalAmount} - ฿${finalMax}` : `฿${finalAmount}`)
+            : '');
+
+        return {
+            ts: Date.now(),
+            id: apiPdp.id || id,
+            url: href,
+            status: (finalTitle || finalDesc || finalAmount !== null || finalModels.length > 0) ? 'ok' : 'empty',
+            title: finalTitle,
+            price: finalPrice,
+            priceAmount: finalAmount,
+            priceMax: finalMax,
+            isBaitRange: apiPdp.isBaitRange || isBaitPriceRange(finalAmount, finalMax),
+            location: apiPdp.location || (isOverseas ? 'Overseas' : ''),
+            description: finalDesc,
+            isSold: Boolean(apiPdp.isSold),
+            isPending: false,
+            isOfficialMall: Boolean(apiPdp.isOfficialMall || isOfficialMall),
+            isPreferredSeller: Boolean(apiPdp.isPreferredSeller || isPreferredSeller),
+            isOverseas: Boolean(apiPdp.isOverseas || isOverseas),
+            soldCount: apiPdp.soldCount !== null ? apiPdp.soldCount : soldCount,
+            rating: apiPdp.rating !== null ? apiPdp.rating : rating,
+            specs: apiPdp.specs && apiPdp.specs.length > 0 ? apiPdp.specs : specs,
+            models: finalModels,
+            tierVariations: finalTiers,
+            hasVariations: Boolean(finalTiers.length > 0 || finalModels.length > 1),
+        };
+    }
+
+    const domTierVariations = domModels.length > 0
+        ? [{ name: 'Option', options: domModels.map((m) => m.name) }]
+        : [];
+    const domAllOutOfStock = domModels.length > 0 && domModels.every((m) => m.stock <= 0);
+
     return {
         ts: Date.now(),
         id,
         url: href,
-        status: (title || description || priceAmount !== null) ? 'ok' : 'empty',
+        status: (title || description || priceAmount !== null || domModels.length > 0) ? 'ok' : 'empty',
         title,
         price,
         priceAmount,
@@ -398,7 +1026,7 @@ function parseCurrentPdp(doc = document) {
         isBaitRange,
         location: isOverseas ? 'Overseas' : '',
         description,
-        isSold: false,
+        isSold: domAllOutOfStock,
         isPending: false,
         isOfficialMall,
         isPreferredSeller,
@@ -406,6 +1034,9 @@ function parseCurrentPdp(doc = document) {
         soldCount,
         rating,
         specs,
+        models: domModels,
+        tierVariations: domTierVariations,
+        hasVariations: Boolean(domModels.length > 0),
     };
 }
 
@@ -413,6 +1044,9 @@ export const shopeeAdapter = {
     id: 'shopee',
     name: 'Shopee',
     badge: 'Shopee',
+    paginationMode: 'paged',
+    defaultHideNonMatches: true,
+    supportsOptionVerification: true,
     supportsBackgroundFetch: false,
 
     matchesHost(hostname) {
@@ -432,5 +1066,10 @@ export const shopeeAdapter = {
     harvestVisibleCards,
     getLiveTileMap,
     getScrollTarget,
+    getCurrentPageNumber,
+    goToNextPage,
+    installNetworkHook,
+    parseSearchApiPayload,
+    parsePdpApiPayload,
     parseCurrentPdp,
 };

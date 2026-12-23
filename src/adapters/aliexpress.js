@@ -579,10 +579,76 @@ function parseCurrentPdp(doc = document) {
     };
 }
 
+function getLocationSearch(doc, win) {
+    if (doc && doc.location && typeof doc.location.search === 'string' && doc.location.search) {
+        return doc.location.search;
+    }
+    const href = (doc && doc.location && doc.location.href) || (win && win.location && win.location.href) || '';
+    if (href) {
+        try { return new URL(href).search; } catch {}
+    }
+    if (win && win.location && typeof win.location.search === 'string') {
+        return win.location.search;
+    }
+    return '';
+}
+
+function isPaginationDisabled(el) {
+    if (!el) return true;
+    if (el.disabled === true) return true;
+    if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('disabled') !== null) return true;
+        if (el.getAttribute('aria-disabled') === 'true') return true;
+        const cls = el.getAttribute('class') || '';
+        if (/\b(?:disabled|comet-pagination-disabled)\b/i.test(cls)) return true;
+    }
+    if (el.classList && typeof el.classList.contains === 'function') {
+        if (el.classList.contains('disabled') || el.classList.contains('comet-pagination-disabled')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined' ? window : undefined) {
+    const search = getLocationSearch(doc, win);
+    if (search) {
+        const pageParam = new URLSearchParams(search).get('page');
+        if (pageParam !== null && /^\d+$/.test(pageParam)) {
+            const parsed = parseInt(pageParam, 10);
+            if (parsed >= 1) return parsed;
+        }
+    }
+    if (doc && typeof doc.querySelector === 'function') {
+        const activeBtn = doc.querySelector('.comet-pagination-item-active, [aria-current="page"]');
+        if (activeBtn) {
+            const num = parseInt(String(activeBtn.innerText || activeBtn.textContent || '').trim(), 10);
+            if (Number.isFinite(num) && num >= 1) return num;
+        }
+    }
+    return 1;
+}
+
+function goToNextPage(doc = document) {
+    if (!doc || typeof doc.querySelector !== 'function') return false;
+    const nextBtn = doc.querySelector(
+        '.comet-pagination-next:not(.comet-pagination-disabled), button[aria-label*="next" i], a[aria-label*="next" i]'
+    );
+    if (!nextBtn || isPaginationDisabled(nextBtn) || (nextBtn.parentElement && isPaginationDisabled(nextBtn.parentElement))) {
+        return false;
+    }
+    if (typeof nextBtn.click === 'function') {
+        nextBtn.click();
+    }
+    return true;
+}
+
 export const aliexpressAdapter = {
     id: 'aliexpress',
     name: 'AliExpress',
     badge: 'AliExpress',
+    paginationMode: 'paged',
+    defaultHideNonMatches: true,
     supportsBackgroundFetch: false,
 
     matchesHost(hostname) {
@@ -602,5 +668,7 @@ export const aliexpressAdapter = {
     harvestVisibleCards,
     getLiveTileMap,
     getScrollTarget,
+    getCurrentPageNumber,
+    goToNextPage,
     parseCurrentPdp,
 };

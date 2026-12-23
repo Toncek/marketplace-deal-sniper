@@ -14,6 +14,7 @@ import {
 import { resolveEffectivePrice, isPlaceholderPrice } from './pricing.js';
 import { matchCatalogItem } from './matcher.js';
 import { compileUserPattern, computeTrimmedMedian } from './rules.js';
+import { resolveMatchingVariations } from './variations.js';
 
 const TIER_RANK = {
   STEAL: 6,
@@ -202,8 +203,27 @@ function getCombinedText(candidate) {
 
 function isProfileObject(obj) {
   if (!obj || typeof obj !== 'object') return false;
+  if (
+    obj.status === 'ok' ||
+    obj.status === 'empty' ||
+    'priceAmount' in obj ||
+    'specs' in obj ||
+    'description' in obj ||
+    'needsOptionCheck' in obj
+  ) {
+    return false;
+  }
+  const hasCatalogModels =
+    Array.isArray(obj.models) &&
+    (obj.models.length === 0 ||
+      Boolean(
+        obj.models[0]?.patterns ||
+        obj.models[0]?.re ||
+        obj.models[0]?.regex ||
+        obj.models[0]?.pattern
+      ));
   return (
-    Array.isArray(obj.models) ||
+    hasCatalogModels ||
     Array.isArray(obj.catalog) ||
     Array.isArray(obj.items) ||
     typeof obj.analyzeSignals === 'function' ||
@@ -218,6 +238,8 @@ function isEnrichObject(obj) {
     'description' in obj ||
     'specs' in obj ||
     'priceAmount' in obj ||
+    'models' in obj ||
+    'needsOptionCheck' in obj ||
     'isPending' in obj ||
     'sellerJoinTime' in obj ||
     'photoCount' in obj ||
@@ -247,10 +269,16 @@ function mergeSnapAndEnr(snap, enr) {
       ? enrPrice
       : snapPrice;
 
+  const mergedModels =
+    Array.isArray(enr.models) && enr.models.length > 0
+      ? enr.models
+      : (Array.isArray(s.models) ? s.models : null);
+
   const hasUsefulEnr = Boolean(
     enr.status !== 'empty' &&
     (enr.description ||
       (Array.isArray(enr.specs) && enr.specs.length > 0) ||
+      (Array.isArray(enr.models) && enr.models.length > 0) ||
       enrPrice != null ||
       enr.creationTime != null)
   );
@@ -262,6 +290,10 @@ function mergeSnapAndEnr(snap, enr) {
     priceText: enr.price || s.priceText || (typeof s.price === 'string' ? s.price : ''),
     priceValue: effectivePriceValue,
     priceAmount: enrPrice ?? s.priceAmount ?? snapPrice,
+    priceMax: enr.priceMax ?? s.priceMax ?? null,
+    isBaitRange: Boolean(enr.isBaitRange || s.isBaitRange),
+    needsOptionCheck: Boolean(enr.needsOptionCheck ?? s.needsOptionCheck),
+    models: mergedModels,
     oldPriceValue: enr.prevPriceAmount ?? s.oldPriceValue ?? null,
     location: enr.location || s.location || '',
     isSold: Boolean(s.cardSold || s.isSold || enr.isSold),
@@ -322,8 +354,16 @@ export function findCommonRejection(candidate, profile = {}, state = {}) {
   }
   if (state?.extraInclude) {
     const extraInc = getCachedCompiledPattern(state.extraInclude);
-    if (extraInc.regex && !hasUnnegatedPattern(normalized, extraInc.regex)) {
-      return 'missing-extra-include';
+    if (extraInc.regex) {
+      const matchesBody = hasUnnegatedPattern(normalized, extraInc.regex);
+      const matchesModels =
+        Array.isArray(candidate.models) &&
+        candidate.models.some(
+          (m) => m?.name && hasUnnegatedPattern(normalizeText(m.name), extraInc.regex)
+        );
+      if (!matchesBody && !matchesModels) {
+        return 'missing-extra-include';
+      }
     }
   }
 
@@ -580,6 +620,9 @@ export function evaluateCandidate(
   );
 
   const buildPriceText = (priceInfo) => {
+    if (priceInfo?.source === 'variation' && priceInfo?.price != null) {
+      return `฿${priceInfo.price.toLocaleString('en-US')}`;
+    }
     if (candidate?.priceText && String(candidate.priceText).trim()) {
       return String(candidate.priceText).trim();
     }
@@ -630,7 +673,12 @@ export function evaluateCandidate(
       isPreferred,
       scamDampened: false,
       needsEnrichment: false,
-      warnings: [],
+      needsOptionCheck: false,
+      matchedVariantName: null,
+      isBaitCard: false,
+      cheapestOverallPrice: null,
+      availableSummary: extra.availableSummary ?? null,
+      warnings: extra.warnings ?? [],
       signals: {},
       evaluatedAt: now,
     };
@@ -657,6 +705,23 @@ export function evaluateCandidate(
     return rejectBase('overseas-import', { match, model: modelObj, status: 'REJECTED' });
   }
 
+  const varRes = resolveMatchingVariations(
+    candidate.models,
+    profile,
+    state,
+    modelObj,
+    candidate.title
+  );
+  if (varRes.status === 'bait_no_match') {
+    return rejectBase('bait-options-no-match', {
+      match,
+      model: modelObj,
+      warnings: ['bait-no-match'],
+      availableSummary: varRes.availableSummary,
+      status: 'REJECTED',
+    });
+  }
+
   const floorAdj =
     typeof profile.getFloorAdjustment === 'function'
       ? profile.getFloorAdjustment(normalizedText, modelObj)
@@ -669,11 +734,43 @@ export function evaluateCandidate(
     profile.minPlausible ??
     100;
   const minPlausible = Math.max(100, baseMinPlausible + floorAdj);
+  const maxPlausible = match.maxPlausible ?? profile.maxPlausible;
 
-  const priceInfo = resolveEffectivePrice(candidate, {
-    minPlausible,
-    maxPlausible: match.maxPlausible ?? profile.maxPlausible,
-  });
+  let priceInfo;
+  const hasVerifiedModels = Array.isArray(candidate.models) && candidate.models.length > 0;
+  let needsOptionCheck = false;
+
+  if (varRes.status === 'matched') {
+    priceInfo = {
+      price: varRes.realPrice,
+      effectivePrice: varRes.realPrice,
+      listedPrice: varRes.realPrice,
+      source: 'variation',
+      isPlaceholder: false,
+      isBaitRange: false,
+      replacedPlaceholder: false,
+      priceRange: null,
+      extractedPrices: [],
+    };
+  } else {
+    priceInfo = resolveEffectivePrice(candidate, {
+      minPlausible,
+      maxPlausible,
+    });
+
+    if ((candidate.needsOptionCheck || priceInfo.isBaitRange) && !hasVerifiedModels) {
+      needsOptionCheck = true;
+      if (priceInfo.price == null) {
+        const relaxedPriceInfo = resolveEffectivePrice(candidate, {
+          minPlausible: 1,
+          maxPlausible,
+        });
+        if (relaxedPriceInfo.price != null) {
+          priceInfo = relaxedPriceInfo;
+        }
+      }
+    }
+  }
 
   if (priceInfo.price == null) {
     return rejectBase(
@@ -740,11 +837,23 @@ export function evaluateCandidate(
   const hwScore = profileSignals?.hwScore ?? modelObj?.specScore ?? modelObj?.hwScore ?? 0;
   let score = profileSignals?.scoreDelta ?? 0;
 
+  if (varRes.status === 'matched') {
+    tags.push(`✅ Real SKU: ${varRes.matchedVariantName}`);
+    if (varRes.isBaitCard) {
+      tags.push('⚠️ Bait Card');
+    }
+  }
+
   // Base value score from discount vs market price.
   let discountPct = null;
   if (marketPrice != null && marketPrice > 0) {
     discountPct = (marketPrice - priceInfo.price) / marketPrice;
     score += Math.round(discountPct * 100);
+  }
+
+  if (needsOptionCheck) {
+    warnings.push('check-options');
+    score -= 18;
   }
 
   // Bait-range penalty (when upper SKU price was resolved, still warn & penalize).
@@ -898,6 +1007,10 @@ export function evaluateCandidate(
     isPreferred,
     scamDampened,
     needsEnrichment,
+    needsOptionCheck,
+    matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
+    isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
+    cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,
     warnings,
     signals: {
       ...(profileSignals || {}),
@@ -908,6 +1021,10 @@ export function evaluateCandidate(
       soldCount,
       isOverseas: isImport,
       supportsBackgroundFetch,
+      needsOptionCheck,
+      matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
+      isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
+      cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,
     },
     evaluatedAt: now,
   };
@@ -1090,6 +1207,7 @@ export function evaluatePool(snaps, enrichCache, profile = {}, state = {}, adapt
       dynamicTargetsSeen.add(targetId);
       if (
         ev.priceValue > 0 &&
+        !ev.needsOptionCheck &&
         !ev.priceInfo?.isBaitRange &&
         !ev.priceInfo?.isPlaceholder
       ) {

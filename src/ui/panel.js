@@ -454,10 +454,50 @@ export function createPanel(options = {}) {
         }
     }
 
+    function isPagedSite() {
+        return currentAdapter?.paginationMode === 'paged';
+    }
+
+    function syncStep1Button() {
+        const btn = refs.step1Btn;
+        if (!btn) return;
+        if (isPagedSite()) {
+            const pages = Math.min(25, Math.max(1, Number(state.maxPages) || 5));
+            btn.textContent = `1️⃣ Collect ${pages} Pages`;
+        } else {
+            const sec = Math.max(1, Number(state.scrollSec) || 25);
+            btn.textContent = `1️⃣ Collect (${sec}s Scroll)`;
+        }
+    }
+
+    function syncPaginationUi() {
+        const paged = isPagedSite();
+        if (refs.scrollOrPagesLabel) {
+            refs.scrollOrPagesLabel.textContent = paged ? 'Pages' : 'Sec';
+        }
+        if (refs.scrollSec) {
+            if (paged) {
+                refs.scrollSec.min = '1';
+                refs.scrollSec.max = '25';
+                refs.scrollSec.value = String(Math.min(25, Math.max(1, Number(state.maxPages) || 5)));
+            } else {
+                refs.scrollSec.min = '1';
+                refs.scrollSec.max = '300';
+                refs.scrollSec.value = String(Math.max(1, Number(state.scrollSec) || 25));
+            }
+        }
+        if (refs.autoCloseRow) {
+            const showAutoClose = paged || Boolean(currentAdapter?.supportsOptionVerification);
+            refs.autoCloseRow.style.display = showAutoClose ? 'flex' : 'none';
+        }
+        syncStep1Button();
+    }
+
     function syncStep2Button() {
         const btn = refs.step2Btn;
         if (!btn) return;
         const supportsFetch = Boolean(currentAdapter && currentAdapter.supportsBackgroundFetch);
+        const supportsOptionVerify = Boolean(currentAdapter && currentAdapter.supportsOptionVerification);
         const isPdp = Boolean(
             currentAdapter &&
             typeof currentAdapter.isFeedPage === 'function' &&
@@ -470,6 +510,9 @@ export function createPanel(options = {}) {
         } else if (isPdp) {
             btn.disabled = busy;
             btn.textContent = '2️⃣ Read Active PDP';
+        } else if (supportsOptionVerify) {
+            btn.disabled = busy;
+            btn.textContent = '2️⃣ Verify Options (Open 3 Tabs)';
         } else {
             btn.disabled = true;
             btn.textContent = '2️⃣ Verify Details (Passive on this site)';
@@ -481,7 +524,6 @@ export function createPanel(options = {}) {
         if (refs.profileSelect) refs.profileSelect.value = state.profileId || 'smartphones';
         if (refs.minPrice) refs.minPrice.value = state.minPrice ?? '';
         if (refs.maxPrice) refs.maxPrice.value = state.maxPrice ?? '';
-        if (refs.scrollSec) refs.scrollSec.value = state.scrollSec ?? 25;
         if (refs.maxRead) refs.maxRead.value = state.maxDescReads ?? 120;
         if (refs.localZones) {
             refs.localZones.value = Array.isArray(state.localZones)
@@ -529,9 +571,11 @@ export function createPanel(options = {}) {
         if (refs.allowImport) refs.allowImport.checked = Boolean(state.allowImport);
         if (refs.hideDupes) refs.hideDupes.checked = Boolean(state.hideDupes);
         if (refs.hideNonMatching) refs.hideNonMatching.checked = Boolean(state.hidePageNonMatches);
+        if (refs.autoCloseTabs) refs.autoCloseTabs.checked = Boolean(state.autoCloseVerifiedTabs);
 
         applyMinimizedUi();
         syncDrawerVisibility();
+        syncPaginationUi();
         syncStep2Button();
     }
 
@@ -658,14 +702,22 @@ export function createPanel(options = {}) {
                 if (typeof onStateChange === 'function') onStateChange('budget');
             },
         });
+        refs.scrollOrPagesLabel = el('span', {
+            textContent: isPagedSite() ? 'Pages' : 'Sec',
+        });
         refs.scrollSec = el('input', {
             type: 'number',
             className: 'mds-input',
             min: '1',
-            max: '300',
+            max: isPagedSite() ? '25' : '300',
             onInput: (e) => {
                 const n = Number(e.target.value);
-                state.scrollSec = Number.isFinite(n) && n >= 1 ? Math.round(n) : 25;
+                if (isPagedSite()) {
+                    state.maxPages = Number.isFinite(n) && n >= 1 ? Math.min(25, Math.round(n)) : 5;
+                } else {
+                    state.scrollSec = Number.isFinite(n) && n >= 1 ? Math.round(n) : 25;
+                }
+                syncStep1Button();
                 persist();
             },
         });
@@ -684,7 +736,7 @@ export function createPanel(options = {}) {
         const configRow = el('div', { className: 'mds-grid-4' }, [
             el('label', { className: 'mds-label' }, ['Min ฿', refs.minPrice]),
             el('label', { className: 'mds-label' }, ['Max ฿', refs.maxPrice]),
-            el('label', { className: 'mds-label' }, ['Sec', refs.scrollSec]),
+            el('label', { className: 'mds-label' }, [refs.scrollOrPagesLabel, refs.scrollSec]),
             el('label', { className: 'mds-label' }, ['MaxRead', refs.maxRead]),
         ]);
 
@@ -1003,17 +1055,24 @@ export function createPanel(options = {}) {
         const tSafe = makeToggle('Safe only (Local / Mall / Shop+COD)', 'safeOnly');
         const tImport = makeToggle('Allow Import / CN ROM', 'allowImport');
         const tDupes = makeToggle('Auto-hide duplicates', 'hideDupes');
-        const tHide = makeToggle('Hide non-matching cards on page', 'hidePageNonMatches');
+        const tHide = makeToggle('Hide non-matching cards on page', 'hidePageNonMatches', () => {
+            state.hidePageNonMatchesExplicit = true;
+            persist();
+        });
+        const tAutoClose = makeToggle('Auto-close verified tabs', 'autoCloseVerifiedTabs');
         refs.safeOnly = tSafe.cb;
         refs.allowImport = tImport.cb;
         refs.hideDupes = tDupes.cb;
         refs.hideNonMatching = tHide.cb;
+        refs.autoCloseTabs = tAutoClose.cb;
+        refs.autoCloseRow = tAutoClose.row;
 
         const togglesWrap = el('div', { className: 'mds-toggles' }, [
             tSafe.row,
             tImport.row,
             tDupes.row,
             tHide.row,
+            tAutoClose.row,
         ]);
 
         // Pipeline buttons
@@ -1105,6 +1164,7 @@ export function createPanel(options = {}) {
         if (refs.adapterBadge) {
             refs.adapterBadge.textContent = currentAdapter?.badge || currentAdapter?.name || 'Marketplace';
         }
+        syncPaginationUi();
         syncStep2Button();
     }
 

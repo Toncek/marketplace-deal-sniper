@@ -34,7 +34,7 @@ const MATCH_HOSTS = [
     'ebay.de',
 ];
 
-function buildMatchPatterns() {
+function buildMatchPatternsForHosts(hosts) {
     const patterns = [];
     const seen = new Set();
     const add = (p) => {
@@ -43,9 +43,11 @@ function buildMatchPatterns() {
             patterns.push(p);
         }
     };
-    for (const host of MATCH_HOSTS) {
+    for (const host of hosts) {
         if (host === 'web.facebook.com') {
             add('https://web.facebook.com/*');
+        } else if (host === 'm.facebook.com') {
+            add('https://m.facebook.com/*');
         } else if (host === 'facebook.com') {
             add('https://www.facebook.com/*');
             add('https://m.facebook.com/*');
@@ -58,7 +60,62 @@ function buildMatchPatterns() {
     return patterns;
 }
 
-const MATCH_PATTERNS = buildMatchPatterns();
+const MATCH_PATTERNS = buildMatchPatternsForHosts(MATCH_HOSTS);
+
+const STANDALONE_USERSCRIPTS = [
+    {
+        filename: 'shopee-deal-sniper.user.js',
+        name: 'Shopee Deal Sniper',
+        namespace: 'shopee-deal-sniper',
+        description: 'Deal-valuation & live SKU option sniper for Shopee.',
+        adapterFile: 'shopee.js',
+        adapterExport: 'shopeeAdapter',
+        hosts: [
+            'shopee.co.th',
+            'shopee.sg',
+            'shopee.com.my',
+            'shopee.ph',
+            'shopee.vn',
+            'shopee.co.id',
+            'shopee.tw',
+            'shopee.com.br',
+        ],
+    },
+    {
+        filename: 'fb-marketplace-deal-sniper.user.js',
+        name: 'FB Marketplace Deal Sniper',
+        namespace: 'fb-marketplace-deal-sniper',
+        description: 'Deal-valuation sniper for Facebook Marketplace.',
+        adapterFile: 'facebook-marketplace.js',
+        adapterExport: 'facebookMarketplaceAdapter',
+        hosts: ['facebook.com', 'web.facebook.com', 'm.facebook.com'],
+    },
+    {
+        filename: 'lazada-deal-sniper.user.js',
+        name: 'Lazada Deal Sniper',
+        namespace: 'lazada-deal-sniper',
+        description: 'Deal-valuation sniper for Lazada.',
+        adapterFile: 'lazada.js',
+        adapterExport: 'lazadaAdapter',
+        hosts: [
+            'lazada.co.th',
+            'lazada.sg',
+            'lazada.com.my',
+            'lazada.com.ph',
+            'lazada.vn',
+            'lazada.co.id',
+        ],
+    },
+    {
+        filename: 'aliexpress-deal-sniper.user.js',
+        name: 'AliExpress Deal Sniper',
+        namespace: 'aliexpress-deal-sniper',
+        description: 'Deal-valuation sniper for AliExpress.',
+        adapterFile: 'aliexpress.js',
+        adapterExport: 'aliexpressAdapter',
+        hosts: ['aliexpress.com', 'aliexpress.us'],
+    },
+];
 
 function collectJsFiles(dir, baseDir = dir) {
     const out = [];
@@ -518,7 +575,23 @@ function transformModule(moduleId, rawSource) {
     return `${exportGetters.join('\n')}\n${out}`;
 }
 
-function bundleSources() {
+function buildVirtualAdaptersIndex(adapterFile, adapterExport) {
+    return `import { ${adapterExport} } from './${adapterFile}';
+
+export const ADAPTERS = [${adapterExport}];
+
+export function detectAdapter(hostname = (typeof location !== 'undefined' ? location.hostname : '')) {
+    const host = String(hostname || '').trim();
+    if (!host) return null;
+    return ${adapterExport}.matchesHost(host) ? ${adapterExport} : null;
+}
+
+export { ${adapterExport} };
+`;
+}
+
+function bundleSources(options = {}) {
+    const { onlyAdapter = null } = options;
     const files = collectJsFiles(SRC_DIR);
     if (!files.includes('main.js')) {
         throw new Error('Entry module src/main.js not found.');
@@ -526,8 +599,14 @@ function bundleSources() {
 
     const moduleEntries = [];
     for (const relId of files) {
-        const fullPath = path.join(SRC_DIR, relId);
-        const raw = fs.readFileSync(fullPath, 'utf8');
+        if (onlyAdapter && relId.startsWith('adapters/') && relId !== 'adapters/index.js') {
+            if (relId !== `adapters/${onlyAdapter.adapterFile}`) {
+                continue;
+            }
+        }
+        const raw = (onlyAdapter && relId === 'adapters/index.js')
+            ? buildVirtualAdaptersIndex(onlyAdapter.adapterFile, onlyAdapter.adapterExport)
+            : fs.readFileSync(path.join(SRC_DIR, relId), 'utf8');
         const transformed = transformModule(relId, raw);
         moduleEntries.push(
             `  ${JSON.stringify(relId)}: function (__require, exports, module) {\n${transformed}\n  }`
@@ -556,20 +635,31 @@ ${moduleEntries.join(',\n')}
 `;
 }
 
-function buildUserscriptHeader() {
-    const matchLines = MATCH_PATTERNS.map((p) => `// @match        ${p}`).join('\n');
+function buildUserscriptHeader(meta = {}) {
+    const {
+        filename = 'marketplace-deal-sniper.user.js',
+        name = 'Marketplace Deal Sniper',
+        namespace = 'marketplace-deal-sniper',
+        description = 'Modular deal-valuation sniper for Facebook Marketplace, Shopee, Lazada, AliExpress, Kaidee, Carousell & eBay.',
+        matchPatterns = MATCH_PATTERNS,
+    } = meta;
+    const matchLines = matchPatterns.map((p) => `// @match        ${p}`).join('\n');
+    const rawUrl = `https://raw.githubusercontent.com/Toncek/marketplace-deal-sniper/main/dist/${filename}`;
     return `// ==UserScript==
-// @name         Marketplace Deal Sniper
-// @namespace    marketplace-deal-sniper
+// @name         ${name}
+// @namespace    ${namespace}
 // @version      3.0.0
-// @description  Modular deal-valuation sniper for Facebook Marketplace, Shopee, Lazada, AliExpress, Kaidee, Carousell & eBay.
+// @description  ${description}
 // @author       Anton Skapik
 // @license      MIT
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @run-at       document-idle
-// @downloadURL  https://raw.githubusercontent.com/Toncek/marketplace-deal-sniper/main/dist/marketplace-deal-sniper.user.js
-// @updateURL    https://raw.githubusercontent.com/Toncek/marketplace-deal-sniper/main/dist/marketplace-deal-sniper.user.js
+// @grant        GM_addValueChangeListener
+// @grant        GM_openInTab
+// @grant        unsafeWindow
+// @run-at       document-start
+// @downloadURL  ${rawUrl}
+// @updateURL    ${rawUrl}
 ${matchLines}
 // ==/UserScript==
 
@@ -703,7 +793,7 @@ function buildExtensionManifest() {
             {
                 matches: MATCH_PATTERNS,
                 js: ['content.js'],
-                run_at: 'document_idle',
+                run_at: 'document_start',
             },
         ],
     };
@@ -716,11 +806,27 @@ function main() {
     fs.mkdirSync(EXT_DIST_DIR, { recursive: true });
     fs.mkdirSync(EXT_ICONS_DIR, { recursive: true });
 
-    // 1. Userscript output
+    // 1. All-in-one Userscript output
     const userscriptPath = path.join(DIST_DIR, 'marketplace-deal-sniper.user.js');
     fs.writeFileSync(userscriptPath, buildUserscriptHeader() + bundleIife, 'utf8');
+    console.log(`Built userscript -> ${path.relative(ROOT_DIR, userscriptPath)}`);
 
-    // 2. MV3 Extension output
+    // 2. Standalone per-marketplace userscripts (zero dead site code)
+    for (const spec of STANDALONE_USERSCRIPTS) {
+        const standaloneIife = bundleSources({ onlyAdapter: spec });
+        const header = buildUserscriptHeader({
+            filename: spec.filename,
+            name: spec.name,
+            namespace: spec.namespace,
+            description: spec.description,
+            matchPatterns: buildMatchPatternsForHosts(spec.hosts),
+        });
+        const outPath = path.join(DIST_DIR, spec.filename);
+        fs.writeFileSync(outPath, header + standaloneIife, 'utf8');
+        console.log(`Built standalone userscript -> ${path.relative(ROOT_DIR, outPath)}`);
+    }
+
+    // 3. MV3 Extension output
     fs.writeFileSync(path.join(EXT_DIST_DIR, 'content.js'), bundleIife, 'utf8');
     fs.writeFileSync(
         path.join(EXT_DIST_DIR, 'manifest.json'),
@@ -734,7 +840,6 @@ function main() {
         fs.writeFileSync(path.join(EXT_ICONS_DIR, `icon${size}.png`), generateIconPng(size));
     }
 
-    console.log(`Built userscript -> ${path.relative(ROOT_DIR, userscriptPath)}`);
     console.log(`Built MV3 extension -> ${path.relative(ROOT_DIR, EXT_DIST_DIR)}/`);
 }
 

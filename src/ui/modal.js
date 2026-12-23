@@ -252,6 +252,24 @@ function ensureStyles() {
   border: 1px solid rgba(148, 163, 184, 0.2);
   color: #cbd5e1;
 }
+#${MODAL_ID} .mds-tag-real {
+  background: rgba(22, 101, 52, 0.45);
+  border-color: rgba(74, 222, 128, 0.45);
+  color: #dcfce7;
+  font-weight: 700;
+}
+#${MODAL_ID} .mds-tag-bait {
+  background: rgba(154, 52, 18, 0.45);
+  border-color: rgba(251, 146, 60, 0.5);
+  color: #ffedd5;
+  font-weight: 700;
+}
+#${MODAL_ID} .mds-tag-check {
+  background: rgba(7, 89, 133, 0.5);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+  font-weight: 700;
+}
 #${MODAL_ID} .mds-snippet {
   font-size: 11.5px;
   color: #cbd5e1;
@@ -505,10 +523,37 @@ export function createModal(options = {}) {
                 const snippet = truncateText(cand.description || cand.bodyText || '');
 
                 const tagNodes = [];
+                if (entry.matchedVariantName) {
+                    tagNodes.push(el('span', {
+                        className: 'mds-tag mds-tag-real',
+                        textContent: `✅ Real SKU: ${entry.matchedVariantName}`,
+                    }));
+                }
+                if (entry.isBaitCard) {
+                    const cardNote = entry.cheapestOverallPrice != null
+                        ? ` (card ${formatBaht(entry.cheapestOverallPrice)})`
+                        : '';
+                    tagNodes.push(el('span', {
+                        className: 'mds-tag mds-tag-bait',
+                        textContent: `⚠️ Bait card${cardNote}`,
+                    }));
+                }
+                if (entry.needsOptionCheck) {
+                    tagNodes.push(el('span', {
+                        className: 'mds-tag mds-tag-check',
+                        textContent: '🔍 Check Options',
+                    }));
+                }
                 if (entry.isLocal) tagNodes.push(el('span', { className: 'mds-tag', textContent: '📍 Local' }));
                 if (entry.isMall) tagNodes.push(el('span', { className: 'mds-tag', textContent: '🏬 Mall' }));
                 else if (entry.isPreferred) tagNodes.push(el('span', { className: 'mds-tag', textContent: '⭐ Preferred' }));
-                for (const t of (entry.signals?.tags || [])) {
+
+                const seenTags = new Set();
+                for (const t of [...(entry.tags || []), ...(entry.signals?.tags || [])]) {
+                    if (!t || seenTags.has(t)) continue;
+                    if (entry.matchedVariantName && String(t).startsWith('✅ Real SKU:')) continue;
+                    if (entry.isBaitCard && /^⚠️\s*Bait\s*Card$/i.test(String(t))) continue;
+                    seenTags.add(t);
                     tagNodes.push(el('span', { className: 'mds-tag', textContent: t }));
                 }
                 for (const w of (entry.warnings || [])) {
@@ -557,6 +602,26 @@ export function createModal(options = {}) {
                         },
                     });
                     cardButtons.push(verifyBtn);
+                } else if (adapter && adapter.supportsOptionVerification) {
+                    const verifyOptBtn = el('button', {
+                        type: 'button',
+                        className: 'mds-btn mds-btn-accent',
+                        textContent: '🔍 Verify',
+                        onClick: async () => {
+                            if (typeof onVerifyOne === 'function') {
+                                await onVerifyOne(entry);
+                            } else if (entry?.url) {
+                                if (typeof GM_openInTab === 'function') {
+                                    GM_openInTab(entry.url, { active: false, insert: true });
+                                } else {
+                                    window.open(entry.url, '_blank', 'noopener,noreferrer');
+                                }
+                            }
+                            verifyOptBtn.textContent = '↗ Opened Tab';
+                            setTimeout(() => { verifyOptBtn.textContent = '🔍 Verify'; }, 1800);
+                        },
+                    });
+                    cardButtons.push(verifyOptBtn);
                 }
 
                 cardButtons.push(el('button', {
