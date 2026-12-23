@@ -26,6 +26,18 @@ const MODELS = [
         patterns: [wb(`(?:geforce\\s*)?rtx\\s*5070(?!\\s*(?:ti|super))|(?:การ์ดจอ|vga|gpu)\\s*(?:rtx\\s*)?5070(?!\\s*(?:ti|super|บาท|บ\\.|฿))`)],
         fuzzyBrand: ['rtx', 'geforce'], adjacentModelRe: /^5070(?!\s*(?:ti|super))(?![a-z0-9])/i,
     },
+    {
+        id: 'rtx_5060_ti', name: 'RTX 5060 Ti', kind: 'gpu', tier: 2, specScore: 76,
+        fairPrice: 17500, minClean: 12000,
+        patterns: [wb(`(?:(?:geforce\\s*)?rtx\\s*)?5060\\s*ti`)],
+        fuzzyBrand: ['rtx', 'geforce'], adjacentModelRe: /^5060\s*ti(?![a-z0-9])/i,
+    },
+    {
+        id: 'rtx_5060', name: 'RTX 5060', kind: 'gpu', tier: 1, specScore: 70,
+        fairPrice: 13500, minClean: 9000,
+        patterns: [wb(`(?:geforce\\s*)?rtx\\s*5060(?!\\s*(?:ti|super))|(?:การ์ดจอ|vga|gpu)\\s*(?:rtx\\s*)?5060(?!\\s*(?:ti|super|บาท|บ\\.|฿))`)],
+        fuzzyBrand: ['rtx', 'geforce'], adjacentModelRe: /^5060(?!\s*(?:ti|super))(?![a-z0-9])/i,
+    },
 
     // --- NVIDIA RTX 40-Series GPUs ---
     {

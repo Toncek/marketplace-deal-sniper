@@ -508,9 +508,266 @@ test('shopeeAdapter: parsePdpApiPayload extracts normalized models[] with modelI
   assert.equal(pdp.rating, 4.9);
   assert.equal(pdp.isOfficialMall, true);
   assert.deepEqual(pdp.models, [
-    { modelId: 1001, name: 'GTX 1060 3GB', price: 1890, stock: 5 },
-    { modelId: 1002, name: 'RTX 4060 8GB OC', price: 9490, stock: 2 },
+    { modelId: 1001, name: 'GTX 1060 3GB', price: 1890, stock: 5, tierIndex: null, tierLabels: [] },
+    { modelId: 1002, name: 'RTX 4060 8GB OC', price: 9490, stock: 2, tierIndex: [1], tierLabels: ['RTX 4060 8GB OC'] },
   ]);
+});
+
+test('shopeeAdapter: harvests single-line concatenated Shopee 2026 card DOM via aria-label and inline price/sold', () => {
+  const link = createMockElement({
+    tagName: 'A',
+    attrs: {
+      href: '/GTX1660-Ti-GIGABYTE-OC-i.777001.888001',
+      'aria-label': 'View product: GTX1660 Ti GIGABYTE OC',
+    },
+    matchesSelectors: ['a[href*="-i."]', 'a[href*="/product/"]'],
+  });
+  const card = createMockElement({
+    tagName: 'DIV',
+    matchesSelectors: ['[data-sqe="item"]'],
+    innerText: 'GTX1660 Ti GIGABYTE OC฿5,690ขายแล้ว 1 ชิ้น',
+    children: [link],
+  });
+  const body = createMockElement({ tagName: 'BODY', children: [card] });
+  const doc = createMockDoc({ origin: 'https://shopee.co.th', pathname: '/search', body });
+
+  const pool = new Map();
+  const added = shopeeAdapter.harvestVisibleCards(pool, doc);
+  assert.equal(added, 1);
+
+  const item = pool.get('777001_888001');
+  assert.ok(item);
+  assert.equal(item.title, 'gtx1660 ti gigabyte oc');
+  assert.equal(item.priceValue, 5690);
+  assert.equal(item.soldCount, 1);
+});
+
+test('shopeeAdapter: mini-page-controller pagination reads current/total pages and respects disabled <a> next button', () => {
+  let clicked = false;
+  const curEl = createMockElement({
+    tagName: 'SPAN',
+    matchesSelectors: ['.shopee-mini-page-controller__current'],
+    innerText: '1',
+  });
+  const totalEl = createMockElement({
+    tagName: 'SPAN',
+    matchesSelectors: ['.shopee-mini-page-controller__total'],
+    innerText: '2',
+  });
+  const enabledNext = createMockElement({
+    tagName: 'A',
+    attrs: { class: 'shopee-button-outline shopee-mini-page-controller__next-btn' },
+    matchesSelectors: ['a.shopee-mini-page-controller__next-btn'],
+    onClick: () => {
+      clicked = true;
+    },
+  });
+  const enabledDoc = createMockDoc({
+    origin: 'https://shopee.co.th',
+    pathname: '/search',
+    body: createMockElement({ tagName: 'BODY', children: [curEl, totalEl, enabledNext] }),
+  });
+
+  assert.equal(shopeeAdapter.getCurrentPageNumber(enabledDoc), 1);
+  assert.equal(shopeeAdapter.getTotalPages(enabledDoc), 2);
+  assert.equal(shopeeAdapter.goToNextPage(enabledDoc), true);
+  assert.equal(clicked, true);
+
+  let disabledClicked = false;
+  const disabledAriaNext = createMockElement({
+    tagName: 'A',
+    attrs: {
+      'aria-disabled': 'true',
+      class: 'shopee-button-outline shopee-button-outline--disabled shopee-mini-page-controller__next-btn',
+    },
+    matchesSelectors: ['a.shopee-mini-page-controller__next-btn'],
+    onClick: () => {
+      disabledClicked = true;
+    },
+  });
+  const disabledAriaDoc = createMockDoc({
+    origin: 'https://shopee.co.th',
+    pathname: '/search',
+    body: createMockElement({ tagName: 'BODY', children: [curEl, totalEl, disabledAriaNext] }),
+  });
+  assert.equal(shopeeAdapter.goToNextPage(disabledAriaDoc), false);
+  assert.equal(disabledClicked, false);
+
+  const disabledClassOnlyNext = createMockElement({
+    tagName: 'A',
+    attrs: { class: 'shopee-button-outline shopee-button-outline--disabled shopee-mini-page-controller__next-btn' },
+    matchesSelectors: ['a.shopee-mini-page-controller__next-btn'],
+    onClick: () => {
+      disabledClicked = true;
+    },
+  });
+  const disabledClassDoc = createMockDoc({
+    origin: 'https://shopee.co.th',
+    pathname: '/search',
+    body: createMockElement({ tagName: 'BODY', children: [curEl, totalEl, disabledClassOnlyNext] }),
+  });
+  assert.equal(shopeeAdapter.goToNextPage(disabledClassDoc), false);
+  assert.equal(disabledClicked, false);
+});
+
+test('shopeeAdapter: parsePdpApiPayload reads snake_case item_id/shop_id, has_stock/is_grayout with stock: null, and tierIndex/tierLabels', () => {
+  const pdpJson = {
+    data: {
+      item: {
+        shop_id: 901234,
+        item_id: 567890,
+        title: 'GPU Multi Option 2026',
+        tier_variations: [
+          { name: 'เลือกรุ่น', options: ['4060 3X', 'RTX 3070', '5070'] },
+          { name: 'ระยะประกัน', options: ['ประกัน7วัน'] },
+        ],
+        models: [
+          {
+            model_id: 3001,
+            name: '4060 3X,ประกัน7วัน',
+            price: 1399000000,
+            stock: null,
+            has_stock: true,
+            is_grayout: false,
+            extinfo: { tier_index: [0, 0] },
+          },
+          {
+            model_id: 3002,
+            name: 'RTX 3070,ประกัน7วัน',
+            price: 1159000000,
+            stock: null,
+            has_stock: true,
+            is_grayout: true,
+            extinfo: { tier_index: [1, 0] },
+          },
+          {
+            model_id: 3003,
+            price: 2990000000,
+            stock: null,
+            has_stock: false,
+            is_grayout: false,
+            extinfo: { tier_index: [2, 0] },
+          },
+        ],
+      },
+    },
+  };
+
+  const pdp = shopeeAdapter.parsePdpApiPayload(pdpJson, 'https://shopee.co.th/product/901234/567890');
+  assert.ok(pdp);
+  assert.equal(pdp.id, '901234_567890');
+  assert.equal(pdp.isSold, false);
+  assert.deepEqual(pdp.models, [
+    {
+      modelId: 3001,
+      name: '4060 3X,ประกัน7วัน',
+      price: 13990,
+      stock: 1,
+      tierIndex: [0, 0],
+      tierLabels: ['4060 3X', 'ประกัน7วัน'],
+    },
+    {
+      modelId: 3002,
+      name: 'RTX 3070,ประกัน7วัน',
+      price: 11590,
+      stock: 0,
+      tierIndex: [1, 0],
+      tierLabels: ['RTX 3070', 'ประกัน7วัน'],
+    },
+    {
+      modelId: 3003,
+      name: '5070, ประกัน7วัน',
+      price: 29900,
+      stock: 0,
+      tierIndex: [2, 0],
+      tierLabels: ['5070', 'ประกัน7วัน'],
+    },
+  ]);
+});
+
+test('shopeeAdapter: autoSelectVariationOnPdp clicks target tier buttons and skips already-selected and aria-disabled buttons', async () => {
+  const clicks = [];
+  const btn4060 = createMockElement({
+    tagName: 'BUTTON',
+    attrs: { class: 'selection-box-unselected' },
+    innerText: '4060 3X',
+    matchesSelectors: ['button.selection-box-unselected'],
+    onClick: () => clicks.push('4060 3X'),
+  });
+  const btnWarranty = createMockElement({
+    tagName: 'BUTTON',
+    attrs: { class: 'selection-box-unselected' },
+    innerText: 'ประกัน7วัน',
+    matchesSelectors: ['button.selection-box-unselected'],
+    onClick: () => clicks.push('ประกัน7วัน'),
+  });
+  const btnDisabled5070 = createMockElement({
+    tagName: 'BUTTON',
+    attrs: { class: 'selection-box-unselected', 'aria-disabled': 'true' },
+    innerText: '5070',
+    matchesSelectors: ['button.selection-box-unselected'],
+    onClick: () => clicks.push('5070'),
+  });
+  const doc1 = createMockDoc({
+    origin: 'https://shopee.co.th',
+    pathname: '/product/901234/567890',
+    body: createMockElement({ tagName: 'BODY', children: [btn4060, btnWarranty, btnDisabled5070] }),
+  });
+
+  const res1 = await shopeeAdapter.autoSelectVariationOnPdp(
+    { name: '4060 3X,ประกัน7วัน', tierLabels: ['4060 3X', 'ประกัน7วัน'] },
+    [],
+    doc1
+  );
+  assert.deepEqual(res1, {
+    clicked: ['4060 3X', 'ประกัน7วัน'],
+    alreadySelected: [],
+    failed: [],
+  });
+  assert.deepEqual(clicks, ['4060 3X', 'ประกัน7วัน']);
+
+  const clicks2 = [];
+  const btnSelected4060 = createMockElement({
+    tagName: 'BUTTON',
+    attrs: { class: 'selection-box-selected' },
+    innerText: '4060 3X',
+    matchesSelectors: ['button.selection-box-selected'],
+    onClick: () => clicks2.push('4060 3X'),
+  });
+  const btnUnselectedWarranty = createMockElement({
+    tagName: 'BUTTON',
+    attrs: { class: 'selection-box-unselected' },
+    innerText: 'ประกัน7วัน',
+    matchesSelectors: ['button.selection-box-unselected'],
+    onClick: () => clicks2.push('ประกัน7วัน'),
+  });
+  const btnDisabledTarget = createMockElement({
+    tagName: 'BUTTON',
+    attrs: { class: 'selection-box-unselected', 'aria-disabled': 'true' },
+    innerText: '5070',
+    matchesSelectors: ['button.selection-box-unselected'],
+    onClick: () => clicks2.push('5070'),
+  });
+  const doc2 = createMockDoc({
+    origin: 'https://shopee.co.th',
+    pathname: '/product/901234/567890',
+    body: createMockElement({
+      tagName: 'BODY',
+      children: [btnSelected4060, btnUnselectedWarranty, btnDisabledTarget],
+    }),
+  });
+
+  const res2 = await shopeeAdapter.autoSelectVariationOnPdp(
+    { tierLabels: ['4060 3X', 'ประกัน7วัน', '5070'] },
+    [],
+    doc2
+  );
+  assert.deepEqual(res2, {
+    clicked: ['ประกัน7วัน'],
+    alreadySelected: ['4060 3X'],
+    failed: ['5070'],
+  });
+  assert.deepEqual(clicks2, ['ประกัน7วัน']);
 });
 
 test('goToNextPage(): returns true and clicks enabled Next button, or false when disabled/missing across Shopee, Lazada, AliExpress', () => {

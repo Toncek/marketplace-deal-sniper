@@ -2150,7 +2150,8 @@ function evaluateCandidate(
       scamDampened: false,
       needsEnrichment: false,
       needsOptionCheck: false,
-      matchedVariantName: null,
+      matchedOption: extra.matchedOption ?? null,
+      matchedVariantName: extra.matchedVariantName ?? null,
       isBaitCard: false,
       cheapestOverallPrice: null,
       availableSummary: extra.availableSummary ?? null,
@@ -2166,12 +2167,12 @@ function evaluateCandidate(
   }
 
   const rawText = getCombinedText(candidate);
-  const match = options.match ?? matchCatalogItem(rawText, profile);
+  let match = options.match ?? matchCatalogItem(rawText, profile);
   if (!match) {
     return rejectBase('no-catalog-match', { status: 'NOT_TARGET' });
   }
 
-  const modelObj = match.model ?? match.item ?? match;
+  let modelObj = match.model ?? match.item ?? match;
   const normalizedText = match.normalizedText || normalizeText(rawText);
 
   const isProfileImport =
@@ -2196,6 +2197,26 @@ function evaluateCandidate(
       availableSummary: varRes.availableSummary,
       status: 'REJECTED',
     });
+  }
+
+  if (varRes.status === 'matched') {
+    const searchQuery =
+      typeof state?.lastSearchQuery === 'string' ? state.lastSearchQuery.trim() : '';
+    const searchTarget =
+      varRes.targetItem ??
+      (searchQuery && !state?.extraInclude ? matchCatalogItem(searchQuery, profile) : null);
+    if (searchTarget) {
+      const targetModel = searchTarget.model ?? searchTarget.item ?? searchTarget;
+      match = {
+        ...match,
+        ...searchTarget,
+        item: targetModel,
+        model: targetModel,
+        name: targetModel.name ?? searchTarget.name ?? match.name,
+        fuzzyBrand: typeof searchTarget.fuzzyBrand === 'boolean' ? searchTarget.fuzzyBrand : false,
+      };
+      modelObj = targetModel;
+    }
   }
 
   const floorAdj =
@@ -2262,6 +2283,8 @@ function evaluateCandidate(
       match,
       model: modelObj,
       priceInfo,
+      matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
+      matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
       status: 'OUT_OF_RANGE',
     });
   }
@@ -2270,6 +2293,8 @@ function evaluateCandidate(
       match,
       model: modelObj,
       priceInfo,
+      matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
+      matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
       status: 'OUT_OF_RANGE',
     });
   }
@@ -2484,6 +2509,7 @@ function evaluateCandidate(
     scamDampened,
     needsEnrichment,
     needsOptionCheck,
+    matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
     matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
     isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
     cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,
@@ -2498,6 +2524,7 @@ function evaluateCandidate(
       isOverseas: isImport,
       supportsBackgroundFetch,
       needsOptionCheck,
+      matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
       matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
       isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
       cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,
@@ -2953,6 +2980,8 @@ function getDefaultState() {
     maxDescReads: 120,
     maxPages: 5,
     autoCloseVerifiedTabs: false,
+    autoSelectVariation: true,
+    lastSearchQuery: '',
     localZones: '',
     homeCity: '',
     safeOnly: false,
@@ -3010,6 +3039,16 @@ function normalizeLoadedState(raw) {
     ? [...parsed.localZones]
     : (typeof parsed.localZones === 'string' ? parsed.localZones : defaults.localZones);
 
+  const lastSearchQuery =
+    typeof parsed.lastSearchQuery === 'string'
+      ? parsed.lastSearchQuery
+      : defaults.lastSearchQuery;
+
+  const autoSelectVariation =
+    typeof parsed.autoSelectVariation === 'boolean'
+      ? parsed.autoSelectVariation
+      : defaults.autoSelectVariation;
+
   const profileId =
     (typeof parsed.profileId === 'string' && parsed.profileId.trim())
       ? parsed.profileId
@@ -3022,6 +3061,8 @@ function normalizeLoadedState(raw) {
     ...parsed,
     profileId,
     localZones,
+    lastSearchQuery,
+    autoSelectVariation,
     customRules: {
       ...defaults.customRules,
       ...(parsed.customRules && typeof parsed.customRules === 'object' && !Array.isArray(parsed.customRules)
@@ -3846,12 +3887,57 @@ Object.defineProperty(exports, "resolveMatchingVariations", { enumerable: true, 
 
 const { normalizeText, hasUnnegatedPattern } = __require("core/text.js");
 const { compileUserPattern } = __require("core/rules.js");
+const { matchCatalogItem } = __require("core/matcher.js");
 
 const COMPETING_GPU_RE =
-  /\b(?:gt\s*\d{3,4}|gtx\s*\d{3,4}(?:\s*(?:ti|super))?|rtx\s*[2345]\d{3}(?:\s*(?:ti|super))?|rx\s*[45679]\d{2,3}(?:\s*(?:xt|xtx|gre))?|arc\s*[ab]\d{3})\b/i;
+  /(?<![a-z0-9])(?:(?:(?:gt|gtx|rtx|rx)\s*)?(?:1060|1070|1080|1650|1660|2060|2070|2080|3050|3060|3070|3080|3090|4060|4070|4080|4090|5060|5070|5080|5090|6600|6650|6700|6750|6800|6900|7600|7700|7800|7900|9070)(?:\s*(?:ti|super|xt|xtx|gre))?|arc\s*[ab]\d{3})(?![a-z0-9])/i;
+
+const GPU_MODEL_TOKEN_RE =
+  /(?<![a-z0-9])(?:(gt|gtx|rtx|rx)\s*)?(1060|1070|1080|1650|1660|2060|2070|2080|3050|3060|3070|3080|3090|4060|4070|4080|4090|5060|5070|5080|5090|6600|6650|6700|6750|6800|6900|7600|7700|7800|7900|9070)(?:\s*(ti\s*super|ti|super|xtx|xt|gre))?(?![a-z0-9])/i;
 
 const ACCESSORY_OPTION_RE =
   /(?:พัดลม|สายไฟ|กล่องเปล่า|เฉพาะกล่อง|ซิงค์|ขาตั้ง|เคส|ฟิล์ม|น็อต|cable|fan\s*only|bracket|riser|waterblock|box\s*only|dummy|cooler\s*only)/i;
+
+function buildBareGpuRegex(text, itemId = null) {
+  if (!text) return null;
+  const m = GPU_MODEL_TOKEN_RE.exec(String(text));
+  if (!m) return null;
+
+  const prefix = m[1] ? m[1].toLowerCase() : null;
+  const num = m[2];
+  const rawSuffix = m[3] ? m[3].toLowerCase().replace(/\s+/g, ' ').trim() : '';
+
+  const prefixPat = prefix ? `(?:${prefix}\\s*)?` : '(?:(?:gt|gtx|rtx|rx)\\s*)?';
+  let suffixPat;
+  if (!rawSuffix) {
+    suffixPat = '(?![a-z0-9])(?!\\s*(?:ti|super|xt|xtx|gre)(?![a-z0-9]))';
+  } else if (rawSuffix === 'ti') {
+    suffixPat = '\\s*ti(?![a-z0-9])(?!\\s*super(?![a-z0-9]))';
+  } else {
+    suffixPat = `\\s*${rawSuffix.replace(/\s+/g, '\\s*')}(?![a-z0-9])`;
+  }
+
+  const vramGuard =
+    itemId === 'rtx_3060_12gb' ? '(?!.*(?<![a-z0-9])8\\s*gb?(?![a-z0-9]))' : '';
+
+  return new RegExp(`(?<![a-z0-9])${prefixPat}${num}${suffixPat}${vramGuard}`, 'i');
+}
+
+function findSearchCatalogItem(query, profile) {
+  if (!query || !profile) return null;
+  const direct = matchCatalogItem(query, profile);
+  if (direct) return direct;
+
+  const gpuMatch = GPU_MODEL_TOKEN_RE.exec(query);
+  if (gpuMatch && !gpuMatch[1]) {
+    const suffix = gpuMatch[3] ? ` ${gpuMatch[3]}` : '';
+    for (const prefix of ['rtx', 'rx', 'gtx', 'gt']) {
+      const candidate = matchCatalogItem(`${prefix} ${gpuMatch[2]}${suffix}`, profile);
+      if (candidate) return candidate;
+    }
+  }
+  return null;
+}
 
 function toNonGlobalRegex(raw) {
   if (!raw) return null;
@@ -3908,11 +3994,22 @@ function normalizeModels(models) {
       if (Number.isFinite(parsedStock)) stock = parsedStock;
     }
 
+    const tierIndex = Array.isArray(m.tierIndex)
+      ? [...m.tierIndex]
+      : (Array.isArray(m.extinfo?.tier_index)
+          ? [...m.extinfo.tier_index]
+          : (m.tierIndex ?? null));
+    const tierLabels = Array.isArray(m.tierLabels)
+      ? [...m.tierLabels]
+      : (m.tierLabels ?? null);
+
     rawEntries.push({
       modelId: m.modelId ?? m.modelid ?? m.id ?? null,
       name: String(m.name ?? m.title ?? '').trim(),
       rawPrice,
       stock,
+      tierIndex,
+      tierLabels,
     });
   }
 
@@ -3929,6 +4026,8 @@ function normalizeModels(models) {
         name: entry.name,
         price,
         stock: entry.stock,
+        tierIndex: entry.tierIndex,
+        tierLabels: entry.tierLabels,
       };
     })
     .filter((opt) => Number.isFinite(opt.price) && opt.price > 0);
@@ -3999,6 +4098,40 @@ function resolveMatchingVariations(
   const excludeCtxList = toRegexList(profile?.excludeContextRe);
 
   const cardPatterns = getItemPatterns(cardItem);
+  const cardBareGpuRe =
+    cardItem?.kind === 'gpu' ? buildBareGpuRegex(cardItem.name || cardItem.id, cardItem.id) : null;
+  if (cardBareGpuRe) {
+    cardPatterns.push(cardBareGpuRe);
+  }
+
+  const lastSearchQuery =
+    typeof state?.lastSearchQuery === 'string' ? state.lastSearchQuery.trim() : '';
+  let targetItem = null;
+  let targetMatcher = null;
+
+  if (!extraInc && lastSearchQuery && hasDistinctModelOptions) {
+    targetItem = findSearchCatalogItem(lastSearchQuery, profile);
+    const patterns = [];
+    if (targetItem) {
+      patterns.push(...getItemPatterns(targetItem.item ?? targetItem));
+      if (targetItem.kind === 'gpu') {
+        const bareGpuRe = buildBareGpuRegex(targetItem.name || lastSearchQuery, targetItem.id);
+        if (bareGpuRe) patterns.push(bareGpuRe);
+      }
+    } else {
+      const bareGpuRe = buildBareGpuRegex(lastSearchQuery);
+      if (bareGpuRe) {
+        patterns.push(bareGpuRe);
+      } else {
+        const compiledQuery = compileUserPattern(lastSearchQuery);
+        if (compiledQuery.regex) patterns.push(compiledQuery.regex);
+      }
+    }
+    if (patterns.length > 0) {
+      targetMatcher = patterns;
+    }
+  }
+
   const matchedOptions = [];
   const outOfStockMatches = [];
 
@@ -4025,10 +4158,10 @@ function resolveMatchingVariations(
     if (!normTestText) continue;
 
     let matchesTarget = true;
-    if (cardPatterns.length > 0) {
+    if (hasDistinctModelOptions && targetMatcher) {
+      matchesTarget = targetMatcher.some((pat) => hasUnnegatedPattern(normTestText, pat));
+    } else if (cardPatterns.length > 0) {
       matchesTarget = cardPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
-    } else if (hasDistinctModelOptions && catalogPatterns.length > 0) {
-      matchesTarget = catalogPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
     } else if (catalogPatterns.length > 0) {
       matchesTarget = catalogPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
     }
@@ -4062,6 +4195,7 @@ function resolveMatchingVariations(
       cheapestOverallPrice,
       isBaitCard:
         cheapestOverallPrice !== null && cheapestOverallPrice < bestOption.price * 0.85,
+      ...(targetItem ? { targetItem } : {}),
     };
   }
 
@@ -4299,6 +4433,17 @@ function updateLiveDomCards(adapter, matches, killed, state) {
     }
 }
 
+function getSearchKeywordFromUrl(loc = typeof window !== 'undefined' ? window.location : null) {
+    if (!loc) return '';
+    try {
+        const params = new URLSearchParams(loc.search || '');
+        const kw = params.get('keyword') || params.get('q') || params.get('query') || '';
+        return String(kw).trim();
+    } catch {
+        return '';
+    }
+}
+
 function initMarketplaceDealSniper() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return null;
 
@@ -4336,6 +4481,22 @@ function initMarketplaceDealSniper() {
     }
 
     let activePoolKey = getPoolKey();
+
+    function syncSearchQueryFromUrl() {
+        if (!isFeedPage()) return;
+        const kw = getSearchKeywordFromUrl();
+        if (kw && kw !== state.lastSearchQuery) {
+            collectedPool.clear();
+            savePoolSnapshot(activePoolKey, []);
+            lastMatches = [];
+            lastKilled = [];
+            hasRunStep3 = false;
+            state.lastSearchQuery = kw;
+            Object.assign(state, saveState(state));
+        }
+    }
+
+    syncSearchQueryFromUrl();
 
     function restorePoolFromSnapshot(poolKey) {
         if (!isFeedPage()) return;
@@ -4456,7 +4617,7 @@ function initMarketplaceDealSniper() {
         }, 250);
     }
 
-    function renderPdpBanner(pdp, ev) {
+    function renderPdpBanner(pdp, ev, selRes = null) {
         if (!document.body) {
             pendingBannerPdp = pdp;
             return;
@@ -4474,21 +4635,40 @@ function initMarketplaceDealSniper() {
         let border = '#4ade80';
         let message = '';
 
+        const isAutoSelected = Boolean(
+            selRes &&
+            ((Array.isArray(selRes.clicked) && selRes.clicked.length > 0) ||
+             (Array.isArray(selRes.alreadySelected) && selRes.alreadySelected.length > 0)) &&
+            (!Array.isArray(selRes.failed) || selRes.failed.length === 0)
+        );
+
         if (ev.rejectReason === 'bait-options-no-match') {
             bg = '#7f1d1d';
             fg = '#fee2e2';
             border = '#f87171';
-            message = `❌ BAIT LISTING: No matching in-stock option (available: ${ev.availableSummary || 'none'})`;
+            message = ev.availableSummary
+                ? `❌ BAIT LISTING: No in-stock matching option found (available: ${ev.availableSummary})`
+                : '❌ BAIT LISTING: No in-stock matching option found';
         } else if (!ev.rejected) {
             const modelName = ev.model?.name || ev.match?.name || ev.title || 'Match';
-            const priceStr = ev.price != null ? `฿${Math.round(ev.price).toLocaleString('en-US')}` : 'N/A';
-            const variantPart = ev.matchedVariantName ? ` (${ev.matchedVariantName})` : '';
-            const baitPart = ev.isBaitCard
-                ? (ev.cheapestOverallPrice != null
-                    ? ` ⚠️ Card showed bait ฿${Math.round(ev.cheapestOverallPrice).toLocaleString('en-US')}`
-                    : ' ⚠️ Card showed bait')
-                : '';
-            message = `✅ Real ${modelName}: ${priceStr}${variantPart}${baitPart}`;
+            const realPrice = ev.price != null ? Math.round(ev.price).toLocaleString('en-US') : null;
+            const priceStr = realPrice != null ? `฿${realPrice}` : 'N/A';
+            const variantName = ev.matchedVariantName || '';
+            const bait = (ev.isBaitCard && ev.cheapestOverallPrice != null)
+                ? Math.round(ev.cheapestOverallPrice).toLocaleString('en-US')
+                : null;
+
+            if (isAutoSelected) {
+                const label = variantName || modelName;
+                const baitPart = bait != null ? ` (card showed bait ฿${bait})` : '';
+                message = `✅ Auto-selected: "${label}" → Real Price: ${priceStr}${baitPart}`;
+            } else {
+                const variantPart = variantName ? ` (${variantName})` : '';
+                const baitPart = bait != null
+                    ? ` ⚠️ Card showed bait ฿${bait}`
+                    : (ev.isBaitCard ? ' ⚠️ Card showed bait' : '');
+                message = `✅ Real ${modelName}: ${priceStr}${variantPart}${baitPart}`;
+            }
             if (ev.isBaitCard) {
                 border = '#facc15';
             }
@@ -4588,11 +4768,43 @@ function initMarketplaceDealSniper() {
         });
 
         const profile = buildEffectiveProfile(state);
-        const cap = { supportsBackgroundFetch: Boolean(adapter.supportsBackgroundFetch) };
-        const ev = evaluateCandidate(collectedPool.get(pdp.id), record, profile, state, cap);
+        const cap = {
+            supportsBackgroundFetch: Boolean(adapter.supportsBackgroundFetch),
+            supportsOptionVerification: Boolean(adapter.supportsOptionVerification),
+        };
+        const evalState = {
+            ...state,
+            lastSearchQuery: typeof state.lastSearchQuery === 'string' ? state.lastSearchQuery : '',
+            adapterCapabilities: cap,
+        };
+        const ev = evaluateCandidate(collectedPool.get(pdp.id), record, profile, evalState, cap);
 
         if (!isFeedPage()) {
             renderPdpBanner(record, ev);
+
+            if (
+                document.body &&
+                !ev.rejected &&
+                ev.matchedOption &&
+                state.autoSelectVariation !== false &&
+                typeof adapter.autoSelectVariationOnPdp === 'function'
+            ) {
+                Promise.resolve(
+                    adapter.autoSelectVariationOnPdp(ev.matchedOption, record.tierVariations, document)
+                )
+                    .then((selRes) => {
+                        if (
+                            selRes &&
+                            ((Array.isArray(selRes.clicked) && selRes.clicked.length > 0) ||
+                             (Array.isArray(selRes.alreadySelected) && selRes.alreadySelected.length > 0)) &&
+                            (!Array.isArray(selRes.failed) || selRes.failed.length === 0)
+                        ) {
+                            renderPdpBanner(record, ev, selRes);
+                        }
+                    })
+                    .catch(() => {});
+            }
+
             if (
                 state.autoCloseVerifiedTabs &&
                 typeof window.opener !== 'undefined' &&
@@ -5033,6 +5245,7 @@ function initMarketplaceDealSniper() {
             lastKilled = [];
             hasRunStep3 = false;
         }
+        syncSearchQueryFromUrl();
         syncRouteState();
         if (!isFeedPage()) {
             setTimeout(checkActivePdpAndRender, 800);
@@ -5146,6 +5359,7 @@ function initMarketplaceDealSniper() {
             if (!state.profileId || (!PROFILES[state.profileId] && state.profileId !== 'custom')) {
                 state.profileId = 'smartphones';
             }
+            syncSearchQueryFromUrl();
             syncRouteState();
             panel.syncFromState();
             refreshPanelCounts();
@@ -5859,6 +6073,18 @@ const MODELS = [
         fairPrice: 21500, minClean: 15000,
         patterns: [wb(`(?:geforce\\s*)?rtx\\s*5070(?!\\s*(?:ti|super))|(?:การ์ดจอ|vga|gpu)\\s*(?:rtx\\s*)?5070(?!\\s*(?:ti|super|บาท|บ\\.|฿))`)],
         fuzzyBrand: ['rtx', 'geforce'], adjacentModelRe: /^5070(?!\s*(?:ti|super))(?![a-z0-9])/i,
+    },
+    {
+        id: 'rtx_5060_ti', name: 'RTX 5060 Ti', kind: 'gpu', tier: 2, specScore: 76,
+        fairPrice: 17500, minClean: 12000,
+        patterns: [wb(`(?:(?:geforce\\s*)?rtx\\s*)?5060\\s*ti`)],
+        fuzzyBrand: ['rtx', 'geforce'], adjacentModelRe: /^5060\s*ti(?![a-z0-9])/i,
+    },
+    {
+        id: 'rtx_5060', name: 'RTX 5060', kind: 'gpu', tier: 1, specScore: 70,
+        fairPrice: 13500, minClean: 9000,
+        patterns: [wb(`(?:geforce\\s*)?rtx\\s*5060(?!\\s*(?:ti|super))|(?:การ์ดจอ|vga|gpu)\\s*(?:rtx\\s*)?5060(?!\\s*(?:ti|super|บาท|บ\\.|฿))`)],
+        fuzzyBrand: ['rtx', 'geforce'], adjacentModelRe: /^5060(?!\s*(?:ti|super))(?![a-z0-9])/i,
     },
 
     // --- NVIDIA RTX 40-Series GPUs ---
@@ -8116,6 +8342,9 @@ function createPanel(options = {}) {
             const showAutoClose = paged || Boolean(currentAdapter?.supportsOptionVerification);
             refs.autoCloseRow.style.display = showAutoClose ? 'flex' : 'none';
         }
+        if (refs.autoSelectVariationRow) {
+            refs.autoSelectVariationRow.style.display = currentAdapter?.supportsOptionVerification ? 'flex' : 'none';
+        }
         syncStep1Button();
     }
 
@@ -8198,6 +8427,9 @@ function createPanel(options = {}) {
         if (refs.hideDupes) refs.hideDupes.checked = Boolean(state.hideDupes);
         if (refs.hideNonMatching) refs.hideNonMatching.checked = Boolean(state.hidePageNonMatches);
         if (refs.autoCloseTabs) refs.autoCloseTabs.checked = Boolean(state.autoCloseVerifiedTabs);
+        if (refs.autoSelectVariation) {
+            refs.autoSelectVariation.checked = state.autoSelectVariation !== false;
+        }
 
         applyMinimizedUi();
         syncDrawerVisibility();
@@ -8686,12 +8918,16 @@ function createPanel(options = {}) {
             persist();
         });
         const tAutoClose = makeToggle('Auto-close verified tabs', 'autoCloseVerifiedTabs');
+        const tAutoSelect = makeToggle('Auto-select best option on product page', 'autoSelectVariation');
+        tAutoSelect.cb.checked = state.autoSelectVariation !== false;
         refs.safeOnly = tSafe.cb;
         refs.allowImport = tImport.cb;
         refs.hideDupes = tDupes.cb;
         refs.hideNonMatching = tHide.cb;
         refs.autoCloseTabs = tAutoClose.cb;
         refs.autoCloseRow = tAutoClose.row;
+        refs.autoSelectVariation = tAutoSelect.cb;
+        refs.autoSelectVariationRow = tAutoSelect.row;
 
         const togglesWrap = el('div', { className: 'mds-toggles' }, [
             tSafe.row,
@@ -8699,6 +8935,7 @@ function createPanel(options = {}) {
             tDupes.row,
             tHide.row,
             tAutoClose.row,
+            tAutoSelect.row,
         ]);
 
         // Pipeline buttons

@@ -228,6 +228,17 @@ function updateLiveDomCards(adapter, matches, killed, state) {
     }
 }
 
+function getSearchKeywordFromUrl(loc = typeof window !== 'undefined' ? window.location : null) {
+    if (!loc) return '';
+    try {
+        const params = new URLSearchParams(loc.search || '');
+        const kw = params.get('keyword') || params.get('q') || params.get('query') || '';
+        return String(kw).trim();
+    } catch {
+        return '';
+    }
+}
+
 export function initMarketplaceDealSniper() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return null;
 
@@ -265,6 +276,22 @@ export function initMarketplaceDealSniper() {
     }
 
     let activePoolKey = getPoolKey();
+
+    function syncSearchQueryFromUrl() {
+        if (!isFeedPage()) return;
+        const kw = getSearchKeywordFromUrl();
+        if (kw && kw !== state.lastSearchQuery) {
+            collectedPool.clear();
+            savePoolSnapshot(activePoolKey, []);
+            lastMatches = [];
+            lastKilled = [];
+            hasRunStep3 = false;
+            state.lastSearchQuery = kw;
+            Object.assign(state, saveState(state));
+        }
+    }
+
+    syncSearchQueryFromUrl();
 
     function restorePoolFromSnapshot(poolKey) {
         if (!isFeedPage()) return;
@@ -385,7 +412,7 @@ export function initMarketplaceDealSniper() {
         }, 250);
     }
 
-    function renderPdpBanner(pdp, ev) {
+    function renderPdpBanner(pdp, ev, selRes = null) {
         if (!document.body) {
             pendingBannerPdp = pdp;
             return;
@@ -403,21 +430,40 @@ export function initMarketplaceDealSniper() {
         let border = '#4ade80';
         let message = '';
 
+        const isAutoSelected = Boolean(
+            selRes &&
+            ((Array.isArray(selRes.clicked) && selRes.clicked.length > 0) ||
+             (Array.isArray(selRes.alreadySelected) && selRes.alreadySelected.length > 0)) &&
+            (!Array.isArray(selRes.failed) || selRes.failed.length === 0)
+        );
+
         if (ev.rejectReason === 'bait-options-no-match') {
             bg = '#7f1d1d';
             fg = '#fee2e2';
             border = '#f87171';
-            message = `❌ BAIT LISTING: No matching in-stock option (available: ${ev.availableSummary || 'none'})`;
+            message = ev.availableSummary
+                ? `❌ BAIT LISTING: No in-stock matching option found (available: ${ev.availableSummary})`
+                : '❌ BAIT LISTING: No in-stock matching option found';
         } else if (!ev.rejected) {
             const modelName = ev.model?.name || ev.match?.name || ev.title || 'Match';
-            const priceStr = ev.price != null ? `฿${Math.round(ev.price).toLocaleString('en-US')}` : 'N/A';
-            const variantPart = ev.matchedVariantName ? ` (${ev.matchedVariantName})` : '';
-            const baitPart = ev.isBaitCard
-                ? (ev.cheapestOverallPrice != null
-                    ? ` ⚠️ Card showed bait ฿${Math.round(ev.cheapestOverallPrice).toLocaleString('en-US')}`
-                    : ' ⚠️ Card showed bait')
-                : '';
-            message = `✅ Real ${modelName}: ${priceStr}${variantPart}${baitPart}`;
+            const realPrice = ev.price != null ? Math.round(ev.price).toLocaleString('en-US') : null;
+            const priceStr = realPrice != null ? `฿${realPrice}` : 'N/A';
+            const variantName = ev.matchedVariantName || '';
+            const bait = (ev.isBaitCard && ev.cheapestOverallPrice != null)
+                ? Math.round(ev.cheapestOverallPrice).toLocaleString('en-US')
+                : null;
+
+            if (isAutoSelected) {
+                const label = variantName || modelName;
+                const baitPart = bait != null ? ` (card showed bait ฿${bait})` : '';
+                message = `✅ Auto-selected: "${label}" → Real Price: ${priceStr}${baitPart}`;
+            } else {
+                const variantPart = variantName ? ` (${variantName})` : '';
+                const baitPart = bait != null
+                    ? ` ⚠️ Card showed bait ฿${bait}`
+                    : (ev.isBaitCard ? ' ⚠️ Card showed bait' : '');
+                message = `✅ Real ${modelName}: ${priceStr}${variantPart}${baitPart}`;
+            }
             if (ev.isBaitCard) {
                 border = '#facc15';
             }
@@ -517,11 +563,43 @@ export function initMarketplaceDealSniper() {
         });
 
         const profile = buildEffectiveProfile(state);
-        const cap = { supportsBackgroundFetch: Boolean(adapter.supportsBackgroundFetch) };
-        const ev = evaluateCandidate(collectedPool.get(pdp.id), record, profile, state, cap);
+        const cap = {
+            supportsBackgroundFetch: Boolean(adapter.supportsBackgroundFetch),
+            supportsOptionVerification: Boolean(adapter.supportsOptionVerification),
+        };
+        const evalState = {
+            ...state,
+            lastSearchQuery: typeof state.lastSearchQuery === 'string' ? state.lastSearchQuery : '',
+            adapterCapabilities: cap,
+        };
+        const ev = evaluateCandidate(collectedPool.get(pdp.id), record, profile, evalState, cap);
 
         if (!isFeedPage()) {
             renderPdpBanner(record, ev);
+
+            if (
+                document.body &&
+                !ev.rejected &&
+                ev.matchedOption &&
+                state.autoSelectVariation !== false &&
+                typeof adapter.autoSelectVariationOnPdp === 'function'
+            ) {
+                Promise.resolve(
+                    adapter.autoSelectVariationOnPdp(ev.matchedOption, record.tierVariations, document)
+                )
+                    .then((selRes) => {
+                        if (
+                            selRes &&
+                            ((Array.isArray(selRes.clicked) && selRes.clicked.length > 0) ||
+                             (Array.isArray(selRes.alreadySelected) && selRes.alreadySelected.length > 0)) &&
+                            (!Array.isArray(selRes.failed) || selRes.failed.length === 0)
+                        ) {
+                            renderPdpBanner(record, ev, selRes);
+                        }
+                    })
+                    .catch(() => {});
+            }
+
             if (
                 state.autoCloseVerifiedTabs &&
                 typeof window.opener !== 'undefined' &&
@@ -962,6 +1040,7 @@ export function initMarketplaceDealSniper() {
             lastKilled = [];
             hasRunStep3 = false;
         }
+        syncSearchQueryFromUrl();
         syncRouteState();
         if (!isFeedPage()) {
             setTimeout(checkActivePdpAndRender, 800);
@@ -1075,6 +1154,7 @@ export function initMarketplaceDealSniper() {
             if (!state.profileId || (!PROFILES[state.profileId] && state.profileId !== 'custom')) {
                 state.profileId = 'smartphones';
             }
+            syncSearchQueryFromUrl();
             syncRouteState();
             panel.syncFromState();
             refreshPanelCounts();

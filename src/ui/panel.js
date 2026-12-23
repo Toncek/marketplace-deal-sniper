@@ -490,6 +490,9 @@ export function createPanel(options = {}) {
             const showAutoClose = paged || Boolean(currentAdapter?.supportsOptionVerification);
             refs.autoCloseRow.style.display = showAutoClose ? 'flex' : 'none';
         }
+        if (refs.autoSelectVariationRow) {
+            refs.autoSelectVariationRow.style.display = currentAdapter?.supportsOptionVerification ? 'flex' : 'none';
+        }
         syncStep1Button();
     }
 
@@ -572,6 +575,9 @@ export function createPanel(options = {}) {
         if (refs.hideDupes) refs.hideDupes.checked = Boolean(state.hideDupes);
         if (refs.hideNonMatching) refs.hideNonMatching.checked = Boolean(state.hidePageNonMatches);
         if (refs.autoCloseTabs) refs.autoCloseTabs.checked = Boolean(state.autoCloseVerifiedTabs);
+        if (refs.autoSelectVariation) {
+            refs.autoSelectVariation.checked = state.autoSelectVariation !== false;
+        }
 
         applyMinimizedUi();
         syncDrawerVisibility();
@@ -1060,12 +1066,16 @@ export function createPanel(options = {}) {
             persist();
         });
         const tAutoClose = makeToggle('Auto-close verified tabs', 'autoCloseVerifiedTabs');
+        const tAutoSelect = makeToggle('Auto-select best option on product page', 'autoSelectVariation');
+        tAutoSelect.cb.checked = state.autoSelectVariation !== false;
         refs.safeOnly = tSafe.cb;
         refs.allowImport = tImport.cb;
         refs.hideDupes = tDupes.cb;
         refs.hideNonMatching = tHide.cb;
         refs.autoCloseTabs = tAutoClose.cb;
         refs.autoCloseRow = tAutoClose.row;
+        refs.autoSelectVariation = tAutoSelect.cb;
+        refs.autoSelectVariationRow = tAutoSelect.row;
 
         const togglesWrap = el('div', { className: 'mds-toggles' }, [
             tSafe.row,
@@ -1073,6 +1083,7 @@ export function createPanel(options = {}) {
             tDupes.row,
             tHide.row,
             tAutoClose.row,
+            tAutoSelect.row,
         ]);
 
         // Pipeline buttons

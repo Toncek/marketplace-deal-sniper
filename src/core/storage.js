@@ -119,6 +119,8 @@ export function getDefaultState() {
     maxDescReads: 120,
     maxPages: 5,
     autoCloseVerifiedTabs: false,
+    autoSelectVariation: true,
+    lastSearchQuery: '',
     localZones: '',
     homeCity: '',
     safeOnly: false,
@@ -176,6 +178,16 @@ function normalizeLoadedState(raw) {
     ? [...parsed.localZones]
     : (typeof parsed.localZones === 'string' ? parsed.localZones : defaults.localZones);
 
+  const lastSearchQuery =
+    typeof parsed.lastSearchQuery === 'string'
+      ? parsed.lastSearchQuery
+      : defaults.lastSearchQuery;
+
+  const autoSelectVariation =
+    typeof parsed.autoSelectVariation === 'boolean'
+      ? parsed.autoSelectVariation
+      : defaults.autoSelectVariation;
+
   const profileId =
     (typeof parsed.profileId === 'string' && parsed.profileId.trim())
       ? parsed.profileId
@@ -188,6 +200,8 @@ function normalizeLoadedState(raw) {
     ...parsed,
     profileId,
     localZones,
+    lastSearchQuery,
+    autoSelectVariation,
     customRules: {
       ...defaults.customRules,
       ...(parsed.customRules && typeof parsed.customRules === 'object' && !Array.isArray(parsed.customRules)

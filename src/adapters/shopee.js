@@ -20,6 +20,10 @@ const SOLD_RE = /(?:ขายแล้ว\s*([\d.,]+)\s*(พัน|หมื่�
 const RATING_RE = /(?:^|\s)([0-4](?:\.\d)|5(?:\.0))(?:\s|$|\/5)/;
 const NOISE_LINE_RE = /^(?:mall|shopee\s*mall|preferred\+?|ร้านแนะนำ|ขายแล้ว.*|[\d.,]+[km]?\+?\s*sold|-\d+%|โค้ดลด.*|ส่งฟรี.*|flash\s*sale)$/i;
 const PRICE_CANDIDATE_RE = /(?:[฿$€£₫₱]|RM|Rp|NT\$|THB|USD)\s*\d[\d,.]*|\d[\d,.]*\s*(?:บาท|฿)/i;
+const INLINE_BAHT_RE = /฿\s*[\d,]+(?:\.\d{1,2})?(?:\s*[-–~]\s*฿?\s*[\d,]+(?:\.\d{1,2})?)?/;
+const VOUCHER_PHRASE_RE = /(?:รับ)?โค้ดส่วนลด\s*฿[\d,]+/gi;
+const DISCOUNT_PHRASE_RE = /ส่วนลด\s*฿[\d,]+/gi;
+const COMPACT_SOLD_RE = /^\s*([\d.,]+)\s*(พัน|หมื่น|แสน|ล้าน|[km]|rb|jt)?\s*\+?\s*$/i;
 
 const SHOPEE_SEARCH_API_RE = /\/api\/v4\/(?:search\/search_items|recommend\/)/i;
 const SHOPEE_PDP_API_RE = /\/api\/v(?:4\/(?:pdp\/get_pc|item\/get)|2\/item\/get)/i;
@@ -142,10 +146,45 @@ function extractShopeeCardSignals(card, link, id, origin) {
     const isPreferredSeller = Boolean(card.querySelector('[data-sqe="preferred"], [class*="preferred" i]')) ||
         PREFERRED_RE.test(combinedBadgeText);
     const isOverseas = OVERSEAS_RE.test(combinedBadgeText);
-    const soldCount = parseSoldCount(rawText);
     const rating = extractRating(card, rawText);
 
-    // Price extraction via explicit selector or price lines
+    const nameEl = card.querySelector('[data-sqe="name"]');
+    const nonPriceLines = [];
+    for (const line of lines) {
+        if (PRICE_LINE_RE.test(line) || PRICE_CANDIDATE_RE.test(line)) continue;
+        if (NOISE_LINE_RE.test(line)) continue;
+        if (SOLD_RE.test(line) && line.length < 28) continue;
+        nonPriceLines.push(line);
+    }
+
+    const linkAria = typeof link.getAttribute === 'function'
+        ? (link.getAttribute('aria-label') || '').replace(/^View product:\s*/i, '').trim()
+        : '';
+    const groupEl = card.querySelector('[role="group"][aria-label]');
+    const groupAria = groupEl && typeof groupEl.getAttribute === 'function'
+        ? (groupEl.getAttribute('aria-label') || '').replace(/^Product card:\s*/i, '').trim()
+        : '';
+    const nameText = nameEl ? (nameEl.innerText || nameEl.textContent || '').trim() : '';
+    const imgEl = card.querySelector('img[alt]:not([alt=""])');
+    const imgAlt = imgEl ? (imgEl.getAttribute('alt') || '').trim() : '';
+
+    const rawTitle = linkAria || groupAria || nameText || imgAlt || nonPriceLines[0] || '';
+    const title = normalizeText(rawTitle || `Listing ${id}`) || `Listing ${id}`;
+
+    let afterTitleText = rawText;
+    if (rawTitle && rawText.includes(rawTitle)) {
+        afterTitleText = rawText.replace(rawTitle, ' ');
+    } else if (title && rawText.includes(title)) {
+        afterTitleText = rawText.replace(title, ' ');
+    }
+
+    const cleanedAfterTitle = afterTitleText
+        .replace(VOUCHER_PHRASE_RE, ' ')
+        .replace(DISCOUNT_PHRASE_RE, ' ');
+
+    const soldCount = parseSoldCount(afterTitleText);
+
+    // Price extraction via explicit selector or inline currency price/range
     let priceText = '';
     let priceValue = null;
     let priceMax = null;
@@ -154,6 +193,18 @@ function extractShopeeCardSignals(card, link, id, origin) {
     const priceEl = card.querySelector('[data-sqe="price"]');
     if (priceEl) {
         priceText = (priceEl.innerText || priceEl.textContent || '').trim();
+    }
+    if (!priceText) {
+        const inlineMatch = INLINE_BAHT_RE.exec(cleanedAfterTitle);
+        if (inlineMatch) {
+            priceText = inlineMatch[0].trim();
+        }
+    }
+    if (!priceText) {
+        const candidateMatch = PRICE_CANDIDATE_RE.exec(cleanedAfterTitle);
+        if (candidateMatch) {
+            priceText = candidateMatch[0].trim();
+        }
     }
     if (!priceText) {
         const priceLine = lines.find(l => PRICE_LINE_RE.test(l) || PRICE_CANDIDATE_RE.test(l));
@@ -174,24 +225,6 @@ function extractShopeeCardSignals(card, link, id, origin) {
             }
         }
     }
-
-    const nameEl = card.querySelector('[data-sqe="name"]');
-    const nonPriceLines = [];
-    for (const line of lines) {
-        if (PRICE_LINE_RE.test(line) || PRICE_CANDIDATE_RE.test(line)) continue;
-        if (NOISE_LINE_RE.test(line)) continue;
-        if (SOLD_RE.test(line) && line.length < 28) continue;
-        nonPriceLines.push(line);
-    }
-
-    const imgEl = card.querySelector('img[alt]:not([alt=""])');
-    const imgAlt = imgEl ? (imgEl.getAttribute('alt') || '').trim() : '';
-    const title = normalizeText(
-        (nameEl && (nameEl.innerText || nameEl.textContent)) ||
-        nonPriceLines[0] ||
-        imgAlt ||
-        `Listing ${id}`
-    ) || `Listing ${id}`;
 
     const locEl = card.querySelector('[data-sqe="location"], [class*="location" i]');
     let locationStr = locEl ? (locEl.innerText || locEl.textContent || '').trim() : '';
@@ -255,27 +288,34 @@ function normalizeTierVariations(rawTiers) {
         .filter((tv) => tv.name || tv.options.length > 0);
 }
 
-function parseApiRating(item) {
+function parseApiRating(item, data) {
     const ratingObj = item && item.item_rating;
-    const rawStar = ratingObj && typeof ratingObj === 'object'
-        ? ratingObj.rating_star
-        : (item && (item.rating_star ?? item.rating));
+    const rawStar = (ratingObj && typeof ratingObj === 'object' ? ratingObj.rating_star : undefined) ??
+        (data && data.product_review && data.product_review.rating_star) ??
+        (item && (item.rating_star ?? item.rating));
     const star = Number(rawStar);
     if (!Number.isFinite(star) || star <= 0 || star > 5) return null;
     return Math.round(star * 100) / 100;
 }
 
-function parseApiSoldCount(item) {
+function parseApiSoldCount(item, data) {
     const candidates = [
         item && item.historical_sold,
         item && item.sold,
         item && item.item_card_display_sold_count && item.item_card_display_sold_count.historical_sold_count,
+        data && data.product_review && data.product_review.sold_count_display,
+        data && data.product_review && data.product_review.historical_sold,
     ];
     for (const c of candidates) {
         if (typeof c === 'number' && Number.isFinite(c) && c >= 0) return Math.round(c);
         if (typeof c === 'string' && c.trim()) {
             const parsed = parseSoldCount(c);
             if (parsed !== null) return parsed;
+            const compact = c.match(COMPACT_SOLD_RE);
+            if (compact) {
+                const parsedCompact = parseSoldCount(`ขายแล้ว ${c.trim()}`);
+                if (parsedCompact !== null) return parsedCompact;
+            }
             const num = Number(c.replace(/,/g, ''));
             if (Number.isFinite(num) && num >= 0) return Math.round(num);
         }
@@ -403,8 +443,8 @@ export function parsePdpApiPayload(json, url) {
         ? data.shop_detailed
         : ((data.shop && typeof data.shop === 'object') ? data.shop : {});
 
-    const shopid = item.shopid ?? data.shopid ?? shop.shopid;
-    const itemid = item.itemid ?? data.itemid;
+    const shopid = item.shop_id ?? item.shopid ?? data.shop_id ?? data.shopid ?? shop.shop_id ?? shop.shopid;
+    const itemid = item.item_id ?? item.itemid ?? data.item_id ?? data.itemid;
     let id = (shopid && itemid) ? `${shopid}_${itemid}` : getItemId(url);
     if (!id && url) {
         const sMatch = String(url).match(/[?&]shop_?id=(\d+)/i);
@@ -442,20 +482,29 @@ export function parsePdpApiPayload(json, url) {
         .map((m) => {
             const rawPrice = m.price ?? m.price_before_discount ?? null;
             const price = rawPrice !== null ? normalizeShopeePrice(rawPrice, false) : null;
+            const tierIndex = Array.isArray(m.extinfo?.tier_index) ? m.extinfo.tier_index : null;
+            const tierLabels = tierIndex
+                ? tierIndex.map((idx, t) => tierVariations[t]?.options[idx]).filter(Boolean)
+                : [];
             let name = String(m.name || '').trim();
-            if (!name && m.extinfo && Array.isArray(m.extinfo.tier_index) && tierVariations.length > 0) {
-                name = m.extinfo.tier_index
-                    .map((idx, tierIdx) => tierVariations[tierIdx] && tierVariations[tierIdx].options[idx])
-                    .filter(Boolean)
-                    .join(', ');
+            if (!name && tierLabels.length > 0) {
+                name = tierLabels.join(', ');
             }
-            const rawStock = m.stock ?? m.normal_stock ?? 0;
-            const stock = Number.isFinite(Number(rawStock)) ? Number(rawStock) : 0;
+            const hasStockFlag = typeof m.has_stock === 'boolean' ? m.has_stock : null;
+            const isUnavailable = hasStockFlag === false || m.is_grayout === true || m.is_clickable === false;
+            const numericStock = (m.stock !== null && m.stock !== undefined)
+                ? Number(m.stock)
+                : ((m.normal_stock !== null && m.normal_stock !== undefined) ? Number(m.normal_stock) : NaN);
+            const stock = isUnavailable
+                ? 0
+                : (Number.isFinite(numericStock) && numericStock > 0 ? numericStock : (hasStockFlag === true ? 1 : 0));
             return {
                 modelId: m.modelid ?? m.model_id ?? m.id ?? null,
                 name,
                 price,
                 stock,
+                tierIndex,
+                tierLabels,
             };
         });
 
@@ -469,8 +518,18 @@ export function parsePdpApiPayload(json, url) {
         priceAmount = Math.min(...modelPrices);
         priceMax = Math.max(...modelPrices);
     } else {
-        const rawMin = firstPositiveNumber(item.price_min, item.price, item.price_before_discount);
-        const rawMax = firstPositiveNumber(item.price_max, rawMin);
+        const rawMin = firstPositiveNumber(
+            data.product_price?.price?.range_min,
+            data.product_price?.price?.single_value,
+            item.price_min,
+            item.price,
+            item.price_before_discount
+        );
+        const rawMax = firstPositiveNumber(
+            data.product_price?.price?.range_max,
+            item.price_max,
+            rawMin
+        );
         priceAmount = normalizeShopeePrice(rawMin, false);
         priceMax = normalizeShopeePrice(rawMax, false) ?? priceAmount;
     }
@@ -483,8 +542,16 @@ export function parsePdpApiPayload(json, url) {
         itemStatus === 'sold_out' ||
         itemStatus === 'deleted' ||
         (models.length > 0 && models.every((m) => m.stock <= 0)) ||
-        (models.length === 0 && typeof item.stock === 'number' && item.stock <= 0)
+        (models.length === 0 && (item.has_stock === false || (typeof item.stock === 'number' && item.stock <= 0)))
     );
+
+    const shopName = String(shop.name || item.shop_name || '').trim() || null;
+    const rawShopCtime = shop.ctime ?? null;
+    const shopCtime = typeof rawShopCtime === 'number' && Number.isFinite(rawShopCtime) && rawShopCtime > 0
+        ? rawShopCtime
+        : null;
+    const rawShippingFee = data.product_shipping?.shipping_fee_info?.price?.single_value ?? null;
+    const shippingFee = rawShippingFee !== null ? normalizeShopeePrice(rawShippingFee, false) : null;
 
     const specs = [];
     if (item.brand) specs.push(['Brand', String(item.brand).trim()]);
@@ -512,8 +579,11 @@ export function parsePdpApiPayload(json, url) {
         priceAmount,
         priceMax,
         isBaitRange: isBaitPriceRange(priceAmount, priceMax),
-        soldCount: parseApiSoldCount(item),
-        rating: parseApiRating(item),
+        soldCount: parseApiSoldCount(item, data),
+        rating: parseApiRating(item, data),
+        shopName,
+        shopCtime,
+        shippingFee,
         specs,
     };
 }
@@ -640,12 +710,16 @@ function isElementDisabled(el) {
     if (el.disabled === true) return true;
     if (typeof el.getAttribute === 'function') {
         if (el.getAttribute('disabled') !== null) return true;
-        if (el.getAttribute('aria-disabled') === 'true') return true;
+        if (String(el.getAttribute('aria-disabled') || '').toLowerCase() === 'true') return true;
         const cls = el.getAttribute('class') || '';
-        if (/\b(?:disabled|shopee-button-solid--disabled)\b/i.test(cls)) return true;
+        if (/\b(?:disabled|shopee-button-solid--disabled|shopee-button-outline--disabled)\b/i.test(cls)) return true;
     }
     if (el.classList && typeof el.classList.contains === 'function') {
-        if (el.classList.contains('disabled') || el.classList.contains('shopee-button-solid--disabled')) {
+        if (
+            el.classList.contains('disabled') ||
+            el.classList.contains('shopee-button-solid--disabled') ||
+            el.classList.contains('shopee-button-outline--disabled')
+        ) {
             return true;
         }
     }
@@ -653,6 +727,13 @@ function isElementDisabled(el) {
 }
 
 function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined' ? window : undefined) {
+    if (doc && typeof doc.querySelector === 'function') {
+        const miniCur = doc.querySelector('.shopee-mini-page-controller__current');
+        if (miniCur) {
+            const num = parseInt(String(miniCur.innerText || miniCur.textContent || '').trim(), 10);
+            if (Number.isFinite(num) && num >= 1) return num;
+        }
+    }
     const search = getLocationSearch(doc, win);
     if (search) {
         const pageParam = new URLSearchParams(search).get('page');
@@ -662,7 +743,7 @@ function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined
     }
     if (doc && typeof doc.querySelector === 'function') {
         const activeBtn = doc.querySelector(
-            'nav.shopee-page-controller .shopee-button-solid--primary, .shopee-button-solid--primary, [aria-current="page"], .shopee-page-controller button[aria-current="true"]'
+            'nav.shopee-page-controller .shopee-button-solid--primary, .shopee-button-solid--primary, [aria-current="page"], .shopee-page-controller button[aria-current="true"], .shopee-page-controller a[aria-current="true"]'
         );
         if (activeBtn) {
             const num = parseInt(String(activeBtn.innerText || activeBtn.textContent || '').trim(), 10);
@@ -672,11 +753,25 @@ function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined
     return 1;
 }
 
+export function getTotalPages(doc = document) {
+    if (!doc || typeof doc.querySelector !== 'function') return null;
+    const totalEl = doc.querySelector('.shopee-mini-page-controller__total');
+    if (!totalEl) return null;
+    const match = String(totalEl.innerText || totalEl.textContent || '').match(/\d+/);
+    if (!match) return null;
+    const num = parseInt(match[0], 10);
+    return Number.isFinite(num) && num >= 1 ? num : null;
+}
+
 function goToNextPage(doc = document) {
     if (!doc || typeof doc.querySelector !== 'function') return false;
     const selectors = [
+        'a.shopee-mini-page-controller__next-btn',
+        'button.shopee-mini-page-controller__next-btn',
+        'a.shopee-icon-button--right',
         'button.shopee-icon-button--right',
         'button.shopee-button-outline--next',
+        'nav.shopee-page-controller a:last-child',
         'nav.shopee-page-controller button:last-child',
         '[aria-label*="next" i]',
         '[aria-label*="ถัดไป"]',
@@ -836,7 +931,9 @@ function collectJsonLdProducts(doc) {
 
 function extractDomVariations(main) {
     if (!main || typeof main.querySelectorAll !== 'function') return [];
-    const primary = Array.from(main.querySelectorAll('[role="radiogroup"] button, .product-variation'));
+    const primary = Array.from(main.querySelectorAll(
+        'button.selection-box-unselected, button.selection-box-selected, [role="radiogroup"] button, .product-variation'
+    ));
     const ariaBtns = Array.from(main.querySelectorAll('button[aria-label]'));
     const seenEl = new Set();
     const seenNames = new Set();
@@ -1006,6 +1103,9 @@ function parseCurrentPdp(doc = document) {
             models: finalModels,
             tierVariations: finalTiers,
             hasVariations: Boolean(finalTiers.length > 0 || finalModels.length > 1),
+            shopName: apiPdp.shopName ?? null,
+            shopCtime: apiPdp.shopCtime ?? null,
+            shippingFee: apiPdp.shippingFee ?? null,
         };
     }
 
@@ -1040,6 +1140,93 @@ function parseCurrentPdp(doc = document) {
     };
 }
 
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function autoSelectVariationOnPdp(bestOption, tierVariations, doc = document) {
+    const clicked = [];
+    const alreadySelected = [];
+    const failed = [];
+
+    if (!bestOption || !doc || typeof doc.querySelectorAll !== 'function') {
+        return { clicked, alreadySelected, failed };
+    }
+
+    let targetLabels = Array.isArray(bestOption.tierLabels) && bestOption.tierLabels.length > 0
+        ? bestOption.tierLabels.map((s) => String(s ?? '').trim()).filter(Boolean)
+        : String(bestOption.name || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+    if (targetLabels.length === 0 && Array.isArray(bestOption.tierIndex) && Array.isArray(tierVariations)) {
+        targetLabels = bestOption.tierIndex
+            .map((idx, t) => tierVariations[t]?.options?.[idx])
+            .map((s) => String(s ?? '').trim())
+            .filter(Boolean);
+    }
+
+    if (targetLabels.length === 0) {
+        return { clicked, alreadySelected, failed };
+    }
+
+    const selector = 'button.selection-box-unselected, button.selection-box-selected';
+    const deadline = Date.now() + 4000;
+    let buttons = Array.from(doc.querySelectorAll(selector));
+    while (buttons.length === 0 && Date.now() < deadline) {
+        await sleep(250);
+        buttons = Array.from(doc.querySelectorAll(selector));
+    }
+
+    if (buttons.length === 0) {
+        return { clicked, alreadySelected, failed: targetLabels.slice() };
+    }
+
+    for (let i = 0; i < targetLabels.length; i++) {
+        const label = targetLabels[i];
+        const lowerLabel = label.toLowerCase();
+        const currentButtons = Array.from(doc.querySelectorAll(selector));
+
+        const match = currentButtons.find((btn) => {
+            if (!btn) return false;
+            const ariaDisabled = typeof btn.getAttribute === 'function'
+                ? String(btn.getAttribute('aria-disabled') || '').toLowerCase() === 'true'
+                : false;
+            const hasDisabledAttr = typeof btn.getAttribute === 'function' && btn.getAttribute('disabled') !== null;
+            if (btn.disabled === true || hasDisabledAttr || ariaDisabled) return false;
+
+            const textVal = String(btn.innerText || btn.textContent || '').trim().toLowerCase();
+            const ariaVal = typeof btn.getAttribute === 'function'
+                ? String(btn.getAttribute('aria-label') || '').trim().toLowerCase()
+                : '';
+            return textVal === lowerLabel || ariaVal === lowerLabel;
+        });
+
+        if (!match) {
+            failed.push(label);
+            continue;
+        }
+
+        const cls = typeof match.getAttribute === 'function' ? (match.getAttribute('class') || '') : '';
+        const isSelected = Boolean(
+            (match.classList && typeof match.classList.contains === 'function' && match.classList.contains('selection-box-selected')) ||
+            /\bselection-box-selected\b/.test(cls)
+        );
+
+        if (isSelected) {
+            alreadySelected.push(label);
+        } else {
+            if (typeof match.click === 'function') {
+                match.click();
+            }
+            clicked.push(label);
+            if (i < targetLabels.length - 1) {
+                await sleep(180);
+            }
+        }
+    }
+
+    return { clicked, alreadySelected, failed };
+}
+
 export const shopeeAdapter = {
     id: 'shopee',
     name: 'Shopee',
@@ -1067,9 +1254,11 @@ export const shopeeAdapter = {
     getLiveTileMap,
     getScrollTarget,
     getCurrentPageNumber,
+    getTotalPages,
     goToNextPage,
     installNetworkHook,
     parseSearchApiPayload,
     parsePdpApiPayload,
     parseCurrentPdp,
+    autoSelectVariationOnPdp,
 };

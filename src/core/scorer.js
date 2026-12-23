@@ -674,7 +674,8 @@ export function evaluateCandidate(
       scamDampened: false,
       needsEnrichment: false,
       needsOptionCheck: false,
-      matchedVariantName: null,
+      matchedOption: extra.matchedOption ?? null,
+      matchedVariantName: extra.matchedVariantName ?? null,
       isBaitCard: false,
       cheapestOverallPrice: null,
       availableSummary: extra.availableSummary ?? null,
@@ -690,12 +691,12 @@ export function evaluateCandidate(
   }
 
   const rawText = getCombinedText(candidate);
-  const match = options.match ?? matchCatalogItem(rawText, profile);
+  let match = options.match ?? matchCatalogItem(rawText, profile);
   if (!match) {
     return rejectBase('no-catalog-match', { status: 'NOT_TARGET' });
   }
 
-  const modelObj = match.model ?? match.item ?? match;
+  let modelObj = match.model ?? match.item ?? match;
   const normalizedText = match.normalizedText || normalizeText(rawText);
 
   const isProfileImport =
@@ -720,6 +721,26 @@ export function evaluateCandidate(
       availableSummary: varRes.availableSummary,
       status: 'REJECTED',
     });
+  }
+
+  if (varRes.status === 'matched') {
+    const searchQuery =
+      typeof state?.lastSearchQuery === 'string' ? state.lastSearchQuery.trim() : '';
+    const searchTarget =
+      varRes.targetItem ??
+      (searchQuery && !state?.extraInclude ? matchCatalogItem(searchQuery, profile) : null);
+    if (searchTarget) {
+      const targetModel = searchTarget.model ?? searchTarget.item ?? searchTarget;
+      match = {
+        ...match,
+        ...searchTarget,
+        item: targetModel,
+        model: targetModel,
+        name: targetModel.name ?? searchTarget.name ?? match.name,
+        fuzzyBrand: typeof searchTarget.fuzzyBrand === 'boolean' ? searchTarget.fuzzyBrand : false,
+      };
+      modelObj = targetModel;
+    }
   }
 
   const floorAdj =
@@ -786,6 +807,8 @@ export function evaluateCandidate(
       match,
       model: modelObj,
       priceInfo,
+      matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
+      matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
       status: 'OUT_OF_RANGE',
     });
   }
@@ -794,6 +817,8 @@ export function evaluateCandidate(
       match,
       model: modelObj,
       priceInfo,
+      matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
+      matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
       status: 'OUT_OF_RANGE',
     });
   }
@@ -1008,6 +1033,7 @@ export function evaluateCandidate(
     scamDampened,
     needsEnrichment,
     needsOptionCheck,
+    matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
     matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
     isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
     cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,
@@ -1022,6 +1048,7 @@ export function evaluateCandidate(
       isOverseas: isImport,
       supportsBackgroundFetch,
       needsOptionCheck,
+      matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
       matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
       isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
       cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,

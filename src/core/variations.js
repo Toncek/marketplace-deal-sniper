@@ -6,12 +6,57 @@
 
 import { normalizeText, hasUnnegatedPattern } from './text.js';
 import { compileUserPattern } from './rules.js';
+import { matchCatalogItem } from './matcher.js';
 
 export const COMPETING_GPU_RE =
-  /\b(?:gt\s*\d{3,4}|gtx\s*\d{3,4}(?:\s*(?:ti|super))?|rtx\s*[2345]\d{3}(?:\s*(?:ti|super))?|rx\s*[45679]\d{2,3}(?:\s*(?:xt|xtx|gre))?|arc\s*[ab]\d{3})\b/i;
+  /(?<![a-z0-9])(?:(?:(?:gt|gtx|rtx|rx)\s*)?(?:1060|1070|1080|1650|1660|2060|2070|2080|3050|3060|3070|3080|3090|4060|4070|4080|4090|5060|5070|5080|5090|6600|6650|6700|6750|6800|6900|7600|7700|7800|7900|9070)(?:\s*(?:ti|super|xt|xtx|gre))?|arc\s*[ab]\d{3})(?![a-z0-9])/i;
+
+const GPU_MODEL_TOKEN_RE =
+  /(?<![a-z0-9])(?:(gt|gtx|rtx|rx)\s*)?(1060|1070|1080|1650|1660|2060|2070|2080|3050|3060|3070|3080|3090|4060|4070|4080|4090|5060|5070|5080|5090|6600|6650|6700|6750|6800|6900|7600|7700|7800|7900|9070)(?:\s*(ti\s*super|ti|super|xtx|xt|gre))?(?![a-z0-9])/i;
 
 export const ACCESSORY_OPTION_RE =
   /(?:พัดลม|สายไฟ|กล่องเปล่า|เฉพาะกล่อง|ซิงค์|ขาตั้ง|เคส|ฟิล์ม|น็อต|cable|fan\s*only|bracket|riser|waterblock|box\s*only|dummy|cooler\s*only)/i;
+
+function buildBareGpuRegex(text, itemId = null) {
+  if (!text) return null;
+  const m = GPU_MODEL_TOKEN_RE.exec(String(text));
+  if (!m) return null;
+
+  const prefix = m[1] ? m[1].toLowerCase() : null;
+  const num = m[2];
+  const rawSuffix = m[3] ? m[3].toLowerCase().replace(/\s+/g, ' ').trim() : '';
+
+  const prefixPat = prefix ? `(?:${prefix}\\s*)?` : '(?:(?:gt|gtx|rtx|rx)\\s*)?';
+  let suffixPat;
+  if (!rawSuffix) {
+    suffixPat = '(?![a-z0-9])(?!\\s*(?:ti|super|xt|xtx|gre)(?![a-z0-9]))';
+  } else if (rawSuffix === 'ti') {
+    suffixPat = '\\s*ti(?![a-z0-9])(?!\\s*super(?![a-z0-9]))';
+  } else {
+    suffixPat = `\\s*${rawSuffix.replace(/\s+/g, '\\s*')}(?![a-z0-9])`;
+  }
+
+  const vramGuard =
+    itemId === 'rtx_3060_12gb' ? '(?!.*(?<![a-z0-9])8\\s*gb?(?![a-z0-9]))' : '';
+
+  return new RegExp(`(?<![a-z0-9])${prefixPat}${num}${suffixPat}${vramGuard}`, 'i');
+}
+
+function findSearchCatalogItem(query, profile) {
+  if (!query || !profile) return null;
+  const direct = matchCatalogItem(query, profile);
+  if (direct) return direct;
+
+  const gpuMatch = GPU_MODEL_TOKEN_RE.exec(query);
+  if (gpuMatch && !gpuMatch[1]) {
+    const suffix = gpuMatch[3] ? ` ${gpuMatch[3]}` : '';
+    for (const prefix of ['rtx', 'rx', 'gtx', 'gt']) {
+      const candidate = matchCatalogItem(`${prefix} ${gpuMatch[2]}${suffix}`, profile);
+      if (candidate) return candidate;
+    }
+  }
+  return null;
+}
 
 function toNonGlobalRegex(raw) {
   if (!raw) return null;
@@ -68,11 +113,22 @@ function normalizeModels(models) {
       if (Number.isFinite(parsedStock)) stock = parsedStock;
     }
 
+    const tierIndex = Array.isArray(m.tierIndex)
+      ? [...m.tierIndex]
+      : (Array.isArray(m.extinfo?.tier_index)
+          ? [...m.extinfo.tier_index]
+          : (m.tierIndex ?? null));
+    const tierLabels = Array.isArray(m.tierLabels)
+      ? [...m.tierLabels]
+      : (m.tierLabels ?? null);
+
     rawEntries.push({
       modelId: m.modelId ?? m.modelid ?? m.id ?? null,
       name: String(m.name ?? m.title ?? '').trim(),
       rawPrice,
       stock,
+      tierIndex,
+      tierLabels,
     });
   }
 
@@ -89,6 +145,8 @@ function normalizeModels(models) {
         name: entry.name,
         price,
         stock: entry.stock,
+        tierIndex: entry.tierIndex,
+        tierLabels: entry.tierLabels,
       };
     })
     .filter((opt) => Number.isFinite(opt.price) && opt.price > 0);
@@ -159,6 +217,40 @@ export function resolveMatchingVariations(
   const excludeCtxList = toRegexList(profile?.excludeContextRe);
 
   const cardPatterns = getItemPatterns(cardItem);
+  const cardBareGpuRe =
+    cardItem?.kind === 'gpu' ? buildBareGpuRegex(cardItem.name || cardItem.id, cardItem.id) : null;
+  if (cardBareGpuRe) {
+    cardPatterns.push(cardBareGpuRe);
+  }
+
+  const lastSearchQuery =
+    typeof state?.lastSearchQuery === 'string' ? state.lastSearchQuery.trim() : '';
+  let targetItem = null;
+  let targetMatcher = null;
+
+  if (!extraInc && lastSearchQuery && hasDistinctModelOptions) {
+    targetItem = findSearchCatalogItem(lastSearchQuery, profile);
+    const patterns = [];
+    if (targetItem) {
+      patterns.push(...getItemPatterns(targetItem.item ?? targetItem));
+      if (targetItem.kind === 'gpu') {
+        const bareGpuRe = buildBareGpuRegex(targetItem.name || lastSearchQuery, targetItem.id);
+        if (bareGpuRe) patterns.push(bareGpuRe);
+      }
+    } else {
+      const bareGpuRe = buildBareGpuRegex(lastSearchQuery);
+      if (bareGpuRe) {
+        patterns.push(bareGpuRe);
+      } else {
+        const compiledQuery = compileUserPattern(lastSearchQuery);
+        if (compiledQuery.regex) patterns.push(compiledQuery.regex);
+      }
+    }
+    if (patterns.length > 0) {
+      targetMatcher = patterns;
+    }
+  }
+
   const matchedOptions = [];
   const outOfStockMatches = [];
 
@@ -185,10 +277,10 @@ export function resolveMatchingVariations(
     if (!normTestText) continue;
 
     let matchesTarget = true;
-    if (cardPatterns.length > 0) {
+    if (hasDistinctModelOptions && targetMatcher) {
+      matchesTarget = targetMatcher.some((pat) => hasUnnegatedPattern(normTestText, pat));
+    } else if (cardPatterns.length > 0) {
       matchesTarget = cardPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
-    } else if (hasDistinctModelOptions && catalogPatterns.length > 0) {
-      matchesTarget = catalogPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
     } else if (catalogPatterns.length > 0) {
       matchesTarget = catalogPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
     }
@@ -222,6 +314,7 @@ export function resolveMatchingVariations(
       cheapestOverallPrice,
       isBaitCard:
         cheapestOverallPrice !== null && cheapestOverallPrice < bestOption.price * 0.85,
+      ...(targetItem ? { targetItem } : {}),
     };
   }
 

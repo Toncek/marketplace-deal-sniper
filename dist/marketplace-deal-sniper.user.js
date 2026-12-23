@@ -2268,6 +2268,8 @@ Object.defineProperty(exports, "interceptedPdpMap", { enumerable: true, get: () 
 Object.defineProperty(exports, "parseSearchApiPayload", { enumerable: true, get: () => parseSearchApiPayload });
 Object.defineProperty(exports, "parsePdpApiPayload", { enumerable: true, get: () => parsePdpApiPayload });
 Object.defineProperty(exports, "installNetworkHook", { enumerable: true, get: () => installNetworkHook });
+Object.defineProperty(exports, "getTotalPages", { enumerable: true, get: () => getTotalPages });
+Object.defineProperty(exports, "autoSelectVariationOnPdp", { enumerable: true, get: () => autoSelectVariationOnPdp });
 Object.defineProperty(exports, "shopeeAdapter", { enumerable: true, get: () => shopeeAdapter });
 const { normalizeText, extractMetaContent } = __require("core/text.js");
 const { PRICE_LINE_RE, parsePriceNumber, parsePriceRange } = __require("core/pricing.js");
@@ -2284,6 +2286,10 @@ const SOLD_RE = /(?:ขายแล้ว\s*([\d.,]+)\s*(พัน|หมื่�
 const RATING_RE = /(?:^|\s)([0-4](?:\.\d)|5(?:\.0))(?:\s|$|\/5)/;
 const NOISE_LINE_RE = /^(?:mall|shopee\s*mall|preferred\+?|ร้านแนะนำ|ขายแล้ว.*|[\d.,]+[km]?\+?\s*sold|-\d+%|โค้ดลด.*|ส่งฟรี.*|flash\s*sale)$/i;
 const PRICE_CANDIDATE_RE = /(?:[฿$€£₫₱]|RM|Rp|NT\$|THB|USD)\s*\d[\d,.]*|\d[\d,.]*\s*(?:บาท|฿)/i;
+const INLINE_BAHT_RE = /฿\s*[\d,]+(?:\.\d{1,2})?(?:\s*[-–~]\s*฿?\s*[\d,]+(?:\.\d{1,2})?)?/;
+const VOUCHER_PHRASE_RE = /(?:รับ)?โค้ดส่วนลด\s*฿[\d,]+/gi;
+const DISCOUNT_PHRASE_RE = /ส่วนลด\s*฿[\d,]+/gi;
+const COMPACT_SOLD_RE = /^\s*([\d.,]+)\s*(พัน|หมื่น|แสน|ล้าน|[km]|rb|jt)?\s*\+?\s*$/i;
 
 const SHOPEE_SEARCH_API_RE = /\/api\/v4\/(?:search\/search_items|recommend\/)/i;
 const SHOPEE_PDP_API_RE = /\/api\/v(?:4\/(?:pdp\/get_pc|item\/get)|2\/item\/get)/i;
@@ -2406,10 +2412,45 @@ function extractShopeeCardSignals(card, link, id, origin) {
     const isPreferredSeller = Boolean(card.querySelector('[data-sqe="preferred"], [class*="preferred" i]')) ||
         PREFERRED_RE.test(combinedBadgeText);
     const isOverseas = OVERSEAS_RE.test(combinedBadgeText);
-    const soldCount = parseSoldCount(rawText);
     const rating = extractRating(card, rawText);
 
-    // Price extraction via explicit selector or price lines
+    const nameEl = card.querySelector('[data-sqe="name"]');
+    const nonPriceLines = [];
+    for (const line of lines) {
+        if (PRICE_LINE_RE.test(line) || PRICE_CANDIDATE_RE.test(line)) continue;
+        if (NOISE_LINE_RE.test(line)) continue;
+        if (SOLD_RE.test(line) && line.length < 28) continue;
+        nonPriceLines.push(line);
+    }
+
+    const linkAria = typeof link.getAttribute === 'function'
+        ? (link.getAttribute('aria-label') || '').replace(/^View product:\s*/i, '').trim()
+        : '';
+    const groupEl = card.querySelector('[role="group"][aria-label]');
+    const groupAria = groupEl && typeof groupEl.getAttribute === 'function'
+        ? (groupEl.getAttribute('aria-label') || '').replace(/^Product card:\s*/i, '').trim()
+        : '';
+    const nameText = nameEl ? (nameEl.innerText || nameEl.textContent || '').trim() : '';
+    const imgEl = card.querySelector('img[alt]:not([alt=""])');
+    const imgAlt = imgEl ? (imgEl.getAttribute('alt') || '').trim() : '';
+
+    const rawTitle = linkAria || groupAria || nameText || imgAlt || nonPriceLines[0] || '';
+    const title = normalizeText(rawTitle || `Listing ${id}`) || `Listing ${id}`;
+
+    let afterTitleText = rawText;
+    if (rawTitle && rawText.includes(rawTitle)) {
+        afterTitleText = rawText.replace(rawTitle, ' ');
+    } else if (title && rawText.includes(title)) {
+        afterTitleText = rawText.replace(title, ' ');
+    }
+
+    const cleanedAfterTitle = afterTitleText
+        .replace(VOUCHER_PHRASE_RE, ' ')
+        .replace(DISCOUNT_PHRASE_RE, ' ');
+
+    const soldCount = parseSoldCount(afterTitleText);
+
+    // Price extraction via explicit selector or inline currency price/range
     let priceText = '';
     let priceValue = null;
     let priceMax = null;
@@ -2418,6 +2459,18 @@ function extractShopeeCardSignals(card, link, id, origin) {
     const priceEl = card.querySelector('[data-sqe="price"]');
     if (priceEl) {
         priceText = (priceEl.innerText || priceEl.textContent || '').trim();
+    }
+    if (!priceText) {
+        const inlineMatch = INLINE_BAHT_RE.exec(cleanedAfterTitle);
+        if (inlineMatch) {
+            priceText = inlineMatch[0].trim();
+        }
+    }
+    if (!priceText) {
+        const candidateMatch = PRICE_CANDIDATE_RE.exec(cleanedAfterTitle);
+        if (candidateMatch) {
+            priceText = candidateMatch[0].trim();
+        }
     }
     if (!priceText) {
         const priceLine = lines.find(l => PRICE_LINE_RE.test(l) || PRICE_CANDIDATE_RE.test(l));
@@ -2438,24 +2491,6 @@ function extractShopeeCardSignals(card, link, id, origin) {
             }
         }
     }
-
-    const nameEl = card.querySelector('[data-sqe="name"]');
-    const nonPriceLines = [];
-    for (const line of lines) {
-        if (PRICE_LINE_RE.test(line) || PRICE_CANDIDATE_RE.test(line)) continue;
-        if (NOISE_LINE_RE.test(line)) continue;
-        if (SOLD_RE.test(line) && line.length < 28) continue;
-        nonPriceLines.push(line);
-    }
-
-    const imgEl = card.querySelector('img[alt]:not([alt=""])');
-    const imgAlt = imgEl ? (imgEl.getAttribute('alt') || '').trim() : '';
-    const title = normalizeText(
-        (nameEl && (nameEl.innerText || nameEl.textContent)) ||
-        nonPriceLines[0] ||
-        imgAlt ||
-        `Listing ${id}`
-    ) || `Listing ${id}`;
 
     const locEl = card.querySelector('[data-sqe="location"], [class*="location" i]');
     let locationStr = locEl ? (locEl.innerText || locEl.textContent || '').trim() : '';
@@ -2519,27 +2554,34 @@ function normalizeTierVariations(rawTiers) {
         .filter((tv) => tv.name || tv.options.length > 0);
 }
 
-function parseApiRating(item) {
+function parseApiRating(item, data) {
     const ratingObj = item && item.item_rating;
-    const rawStar = ratingObj && typeof ratingObj === 'object'
-        ? ratingObj.rating_star
-        : (item && (item.rating_star ?? item.rating));
+    const rawStar = (ratingObj && typeof ratingObj === 'object' ? ratingObj.rating_star : undefined) ??
+        (data && data.product_review && data.product_review.rating_star) ??
+        (item && (item.rating_star ?? item.rating));
     const star = Number(rawStar);
     if (!Number.isFinite(star) || star <= 0 || star > 5) return null;
     return Math.round(star * 100) / 100;
 }
 
-function parseApiSoldCount(item) {
+function parseApiSoldCount(item, data) {
     const candidates = [
         item && item.historical_sold,
         item && item.sold,
         item && item.item_card_display_sold_count && item.item_card_display_sold_count.historical_sold_count,
+        data && data.product_review && data.product_review.sold_count_display,
+        data && data.product_review && data.product_review.historical_sold,
     ];
     for (const c of candidates) {
         if (typeof c === 'number' && Number.isFinite(c) && c >= 0) return Math.round(c);
         if (typeof c === 'string' && c.trim()) {
             const parsed = parseSoldCount(c);
             if (parsed !== null) return parsed;
+            const compact = c.match(COMPACT_SOLD_RE);
+            if (compact) {
+                const parsedCompact = parseSoldCount(`ขายแล้ว ${c.trim()}`);
+                if (parsedCompact !== null) return parsedCompact;
+            }
             const num = Number(c.replace(/,/g, ''));
             if (Number.isFinite(num) && num >= 0) return Math.round(num);
         }
@@ -2667,8 +2709,8 @@ function parsePdpApiPayload(json, url) {
         ? data.shop_detailed
         : ((data.shop && typeof data.shop === 'object') ? data.shop : {});
 
-    const shopid = item.shopid ?? data.shopid ?? shop.shopid;
-    const itemid = item.itemid ?? data.itemid;
+    const shopid = item.shop_id ?? item.shopid ?? data.shop_id ?? data.shopid ?? shop.shop_id ?? shop.shopid;
+    const itemid = item.item_id ?? item.itemid ?? data.item_id ?? data.itemid;
     let id = (shopid && itemid) ? `${shopid}_${itemid}` : getItemId(url);
     if (!id && url) {
         const sMatch = String(url).match(/[?&]shop_?id=(\d+)/i);
@@ -2706,20 +2748,29 @@ function parsePdpApiPayload(json, url) {
         .map((m) => {
             const rawPrice = m.price ?? m.price_before_discount ?? null;
             const price = rawPrice !== null ? normalizeShopeePrice(rawPrice, false) : null;
+            const tierIndex = Array.isArray(m.extinfo?.tier_index) ? m.extinfo.tier_index : null;
+            const tierLabels = tierIndex
+                ? tierIndex.map((idx, t) => tierVariations[t]?.options[idx]).filter(Boolean)
+                : [];
             let name = String(m.name || '').trim();
-            if (!name && m.extinfo && Array.isArray(m.extinfo.tier_index) && tierVariations.length > 0) {
-                name = m.extinfo.tier_index
-                    .map((idx, tierIdx) => tierVariations[tierIdx] && tierVariations[tierIdx].options[idx])
-                    .filter(Boolean)
-                    .join(', ');
+            if (!name && tierLabels.length > 0) {
+                name = tierLabels.join(', ');
             }
-            const rawStock = m.stock ?? m.normal_stock ?? 0;
-            const stock = Number.isFinite(Number(rawStock)) ? Number(rawStock) : 0;
+            const hasStockFlag = typeof m.has_stock === 'boolean' ? m.has_stock : null;
+            const isUnavailable = hasStockFlag === false || m.is_grayout === true || m.is_clickable === false;
+            const numericStock = (m.stock !== null && m.stock !== undefined)
+                ? Number(m.stock)
+                : ((m.normal_stock !== null && m.normal_stock !== undefined) ? Number(m.normal_stock) : NaN);
+            const stock = isUnavailable
+                ? 0
+                : (Number.isFinite(numericStock) && numericStock > 0 ? numericStock : (hasStockFlag === true ? 1 : 0));
             return {
                 modelId: m.modelid ?? m.model_id ?? m.id ?? null,
                 name,
                 price,
                 stock,
+                tierIndex,
+                tierLabels,
             };
         });
 
@@ -2733,8 +2784,18 @@ function parsePdpApiPayload(json, url) {
         priceAmount = Math.min(...modelPrices);
         priceMax = Math.max(...modelPrices);
     } else {
-        const rawMin = firstPositiveNumber(item.price_min, item.price, item.price_before_discount);
-        const rawMax = firstPositiveNumber(item.price_max, rawMin);
+        const rawMin = firstPositiveNumber(
+            data.product_price?.price?.range_min,
+            data.product_price?.price?.single_value,
+            item.price_min,
+            item.price,
+            item.price_before_discount
+        );
+        const rawMax = firstPositiveNumber(
+            data.product_price?.price?.range_max,
+            item.price_max,
+            rawMin
+        );
         priceAmount = normalizeShopeePrice(rawMin, false);
         priceMax = normalizeShopeePrice(rawMax, false) ?? priceAmount;
     }
@@ -2747,8 +2808,16 @@ function parsePdpApiPayload(json, url) {
         itemStatus === 'sold_out' ||
         itemStatus === 'deleted' ||
         (models.length > 0 && models.every((m) => m.stock <= 0)) ||
-        (models.length === 0 && typeof item.stock === 'number' && item.stock <= 0)
+        (models.length === 0 && (item.has_stock === false || (typeof item.stock === 'number' && item.stock <= 0)))
     );
+
+    const shopName = String(shop.name || item.shop_name || '').trim() || null;
+    const rawShopCtime = shop.ctime ?? null;
+    const shopCtime = typeof rawShopCtime === 'number' && Number.isFinite(rawShopCtime) && rawShopCtime > 0
+        ? rawShopCtime
+        : null;
+    const rawShippingFee = data.product_shipping?.shipping_fee_info?.price?.single_value ?? null;
+    const shippingFee = rawShippingFee !== null ? normalizeShopeePrice(rawShippingFee, false) : null;
 
     const specs = [];
     if (item.brand) specs.push(['Brand', String(item.brand).trim()]);
@@ -2776,8 +2845,11 @@ function parsePdpApiPayload(json, url) {
         priceAmount,
         priceMax,
         isBaitRange: isBaitPriceRange(priceAmount, priceMax),
-        soldCount: parseApiSoldCount(item),
-        rating: parseApiRating(item),
+        soldCount: parseApiSoldCount(item, data),
+        rating: parseApiRating(item, data),
+        shopName,
+        shopCtime,
+        shippingFee,
         specs,
     };
 }
@@ -2904,12 +2976,16 @@ function isElementDisabled(el) {
     if (el.disabled === true) return true;
     if (typeof el.getAttribute === 'function') {
         if (el.getAttribute('disabled') !== null) return true;
-        if (el.getAttribute('aria-disabled') === 'true') return true;
+        if (String(el.getAttribute('aria-disabled') || '').toLowerCase() === 'true') return true;
         const cls = el.getAttribute('class') || '';
-        if (/\b(?:disabled|shopee-button-solid--disabled)\b/i.test(cls)) return true;
+        if (/\b(?:disabled|shopee-button-solid--disabled|shopee-button-outline--disabled)\b/i.test(cls)) return true;
     }
     if (el.classList && typeof el.classList.contains === 'function') {
-        if (el.classList.contains('disabled') || el.classList.contains('shopee-button-solid--disabled')) {
+        if (
+            el.classList.contains('disabled') ||
+            el.classList.contains('shopee-button-solid--disabled') ||
+            el.classList.contains('shopee-button-outline--disabled')
+        ) {
             return true;
         }
     }
@@ -2917,6 +2993,13 @@ function isElementDisabled(el) {
 }
 
 function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined' ? window : undefined) {
+    if (doc && typeof doc.querySelector === 'function') {
+        const miniCur = doc.querySelector('.shopee-mini-page-controller__current');
+        if (miniCur) {
+            const num = parseInt(String(miniCur.innerText || miniCur.textContent || '').trim(), 10);
+            if (Number.isFinite(num) && num >= 1) return num;
+        }
+    }
     const search = getLocationSearch(doc, win);
     if (search) {
         const pageParam = new URLSearchParams(search).get('page');
@@ -2926,7 +3009,7 @@ function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined
     }
     if (doc && typeof doc.querySelector === 'function') {
         const activeBtn = doc.querySelector(
-            'nav.shopee-page-controller .shopee-button-solid--primary, .shopee-button-solid--primary, [aria-current="page"], .shopee-page-controller button[aria-current="true"]'
+            'nav.shopee-page-controller .shopee-button-solid--primary, .shopee-button-solid--primary, [aria-current="page"], .shopee-page-controller button[aria-current="true"], .shopee-page-controller a[aria-current="true"]'
         );
         if (activeBtn) {
             const num = parseInt(String(activeBtn.innerText || activeBtn.textContent || '').trim(), 10);
@@ -2936,11 +3019,25 @@ function getCurrentPageNumber(doc = document, win = typeof window !== 'undefined
     return 1;
 }
 
+function getTotalPages(doc = document) {
+    if (!doc || typeof doc.querySelector !== 'function') return null;
+    const totalEl = doc.querySelector('.shopee-mini-page-controller__total');
+    if (!totalEl) return null;
+    const match = String(totalEl.innerText || totalEl.textContent || '').match(/\d+/);
+    if (!match) return null;
+    const num = parseInt(match[0], 10);
+    return Number.isFinite(num) && num >= 1 ? num : null;
+}
+
 function goToNextPage(doc = document) {
     if (!doc || typeof doc.querySelector !== 'function') return false;
     const selectors = [
+        'a.shopee-mini-page-controller__next-btn',
+        'button.shopee-mini-page-controller__next-btn',
+        'a.shopee-icon-button--right',
         'button.shopee-icon-button--right',
         'button.shopee-button-outline--next',
+        'nav.shopee-page-controller a:last-child',
         'nav.shopee-page-controller button:last-child',
         '[aria-label*="next" i]',
         '[aria-label*="ถัดไป"]',
@@ -3100,7 +3197,9 @@ function collectJsonLdProducts(doc) {
 
 function extractDomVariations(main) {
     if (!main || typeof main.querySelectorAll !== 'function') return [];
-    const primary = Array.from(main.querySelectorAll('[role="radiogroup"] button, .product-variation'));
+    const primary = Array.from(main.querySelectorAll(
+        'button.selection-box-unselected, button.selection-box-selected, [role="radiogroup"] button, .product-variation'
+    ));
     const ariaBtns = Array.from(main.querySelectorAll('button[aria-label]'));
     const seenEl = new Set();
     const seenNames = new Set();
@@ -3270,6 +3369,9 @@ function parseCurrentPdp(doc = document) {
             models: finalModels,
             tierVariations: finalTiers,
             hasVariations: Boolean(finalTiers.length > 0 || finalModels.length > 1),
+            shopName: apiPdp.shopName ?? null,
+            shopCtime: apiPdp.shopCtime ?? null,
+            shippingFee: apiPdp.shippingFee ?? null,
         };
     }
 
@@ -3304,6 +3406,93 @@ function parseCurrentPdp(doc = document) {
     };
 }
 
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function autoSelectVariationOnPdp(bestOption, tierVariations, doc = document) {
+    const clicked = [];
+    const alreadySelected = [];
+    const failed = [];
+
+    if (!bestOption || !doc || typeof doc.querySelectorAll !== 'function') {
+        return { clicked, alreadySelected, failed };
+    }
+
+    let targetLabels = Array.isArray(bestOption.tierLabels) && bestOption.tierLabels.length > 0
+        ? bestOption.tierLabels.map((s) => String(s ?? '').trim()).filter(Boolean)
+        : String(bestOption.name || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+    if (targetLabels.length === 0 && Array.isArray(bestOption.tierIndex) && Array.isArray(tierVariations)) {
+        targetLabels = bestOption.tierIndex
+            .map((idx, t) => tierVariations[t]?.options?.[idx])
+            .map((s) => String(s ?? '').trim())
+            .filter(Boolean);
+    }
+
+    if (targetLabels.length === 0) {
+        return { clicked, alreadySelected, failed };
+    }
+
+    const selector = 'button.selection-box-unselected, button.selection-box-selected';
+    const deadline = Date.now() + 4000;
+    let buttons = Array.from(doc.querySelectorAll(selector));
+    while (buttons.length === 0 && Date.now() < deadline) {
+        await sleep(250);
+        buttons = Array.from(doc.querySelectorAll(selector));
+    }
+
+    if (buttons.length === 0) {
+        return { clicked, alreadySelected, failed: targetLabels.slice() };
+    }
+
+    for (let i = 0; i < targetLabels.length; i++) {
+        const label = targetLabels[i];
+        const lowerLabel = label.toLowerCase();
+        const currentButtons = Array.from(doc.querySelectorAll(selector));
+
+        const match = currentButtons.find((btn) => {
+            if (!btn) return false;
+            const ariaDisabled = typeof btn.getAttribute === 'function'
+                ? String(btn.getAttribute('aria-disabled') || '').toLowerCase() === 'true'
+                : false;
+            const hasDisabledAttr = typeof btn.getAttribute === 'function' && btn.getAttribute('disabled') !== null;
+            if (btn.disabled === true || hasDisabledAttr || ariaDisabled) return false;
+
+            const textVal = String(btn.innerText || btn.textContent || '').trim().toLowerCase();
+            const ariaVal = typeof btn.getAttribute === 'function'
+                ? String(btn.getAttribute('aria-label') || '').trim().toLowerCase()
+                : '';
+            return textVal === lowerLabel || ariaVal === lowerLabel;
+        });
+
+        if (!match) {
+            failed.push(label);
+            continue;
+        }
+
+        const cls = typeof match.getAttribute === 'function' ? (match.getAttribute('class') || '') : '';
+        const isSelected = Boolean(
+            (match.classList && typeof match.classList.contains === 'function' && match.classList.contains('selection-box-selected')) ||
+            /\bselection-box-selected\b/.test(cls)
+        );
+
+        if (isSelected) {
+            alreadySelected.push(label);
+        } else {
+            if (typeof match.click === 'function') {
+                match.click();
+            }
+            clicked.push(label);
+            if (i < targetLabels.length - 1) {
+                await sleep(180);
+            }
+        }
+    }
+
+    return { clicked, alreadySelected, failed };
+}
+
 const shopeeAdapter = {
     id: 'shopee',
     name: 'Shopee',
@@ -3331,11 +3520,13 @@ const shopeeAdapter = {
     getLiveTileMap,
     getScrollTarget,
     getCurrentPageNumber,
+    getTotalPages,
     goToNextPage,
     installNetworkHook,
     parseSearchApiPayload,
     parsePdpApiPayload,
     parseCurrentPdp,
+    autoSelectVariationOnPdp,
 };
 
   },
@@ -4901,7 +5092,8 @@ function evaluateCandidate(
       scamDampened: false,
       needsEnrichment: false,
       needsOptionCheck: false,
-      matchedVariantName: null,
+      matchedOption: extra.matchedOption ?? null,
+      matchedVariantName: extra.matchedVariantName ?? null,
       isBaitCard: false,
       cheapestOverallPrice: null,
       availableSummary: extra.availableSummary ?? null,
@@ -4917,12 +5109,12 @@ function evaluateCandidate(
   }
 
   const rawText = getCombinedText(candidate);
-  const match = options.match ?? matchCatalogItem(rawText, profile);
+  let match = options.match ?? matchCatalogItem(rawText, profile);
   if (!match) {
     return rejectBase('no-catalog-match', { status: 'NOT_TARGET' });
   }
 
-  const modelObj = match.model ?? match.item ?? match;
+  let modelObj = match.model ?? match.item ?? match;
   const normalizedText = match.normalizedText || normalizeText(rawText);
 
   const isProfileImport =
@@ -4947,6 +5139,26 @@ function evaluateCandidate(
       availableSummary: varRes.availableSummary,
       status: 'REJECTED',
     });
+  }
+
+  if (varRes.status === 'matched') {
+    const searchQuery =
+      typeof state?.lastSearchQuery === 'string' ? state.lastSearchQuery.trim() : '';
+    const searchTarget =
+      varRes.targetItem ??
+      (searchQuery && !state?.extraInclude ? matchCatalogItem(searchQuery, profile) : null);
+    if (searchTarget) {
+      const targetModel = searchTarget.model ?? searchTarget.item ?? searchTarget;
+      match = {
+        ...match,
+        ...searchTarget,
+        item: targetModel,
+        model: targetModel,
+        name: targetModel.name ?? searchTarget.name ?? match.name,
+        fuzzyBrand: typeof searchTarget.fuzzyBrand === 'boolean' ? searchTarget.fuzzyBrand : false,
+      };
+      modelObj = targetModel;
+    }
   }
 
   const floorAdj =
@@ -5013,6 +5225,8 @@ function evaluateCandidate(
       match,
       model: modelObj,
       priceInfo,
+      matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
+      matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
       status: 'OUT_OF_RANGE',
     });
   }
@@ -5021,6 +5235,8 @@ function evaluateCandidate(
       match,
       model: modelObj,
       priceInfo,
+      matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
+      matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
       status: 'OUT_OF_RANGE',
     });
   }
@@ -5235,6 +5451,7 @@ function evaluateCandidate(
     scamDampened,
     needsEnrichment,
     needsOptionCheck,
+    matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
     matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
     isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
     cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,
@@ -5249,6 +5466,7 @@ function evaluateCandidate(
       isOverseas: isImport,
       supportsBackgroundFetch,
       needsOptionCheck,
+      matchedOption: varRes.status === 'matched' ? (varRes.bestOption ?? null) : null,
       matchedVariantName: varRes.status === 'matched' ? varRes.matchedVariantName : null,
       isBaitCard: varRes.status === 'matched' ? varRes.isBaitCard : Boolean(priceInfo.isBaitRange),
       cheapestOverallPrice: varRes.status === 'matched' ? varRes.cheapestOverallPrice : null,
@@ -5704,6 +5922,8 @@ function getDefaultState() {
     maxDescReads: 120,
     maxPages: 5,
     autoCloseVerifiedTabs: false,
+    autoSelectVariation: true,
+    lastSearchQuery: '',
     localZones: '',
     homeCity: '',
     safeOnly: false,
@@ -5761,6 +5981,16 @@ function normalizeLoadedState(raw) {
     ? [...parsed.localZones]
     : (typeof parsed.localZones === 'string' ? parsed.localZones : defaults.localZones);
 
+  const lastSearchQuery =
+    typeof parsed.lastSearchQuery === 'string'
+      ? parsed.lastSearchQuery
+      : defaults.lastSearchQuery;
+
+  const autoSelectVariation =
+    typeof parsed.autoSelectVariation === 'boolean'
+      ? parsed.autoSelectVariation
+      : defaults.autoSelectVariation;
+
   const profileId =
     (typeof parsed.profileId === 'string' && parsed.profileId.trim())
       ? parsed.profileId
@@ -5773,6 +6003,8 @@ function normalizeLoadedState(raw) {
     ...parsed,
     profileId,
     localZones,
+    lastSearchQuery,
+    autoSelectVariation,
     customRules: {
       ...defaults.customRules,
       ...(parsed.customRules && typeof parsed.customRules === 'object' && !Array.isArray(parsed.customRules)
@@ -6597,12 +6829,57 @@ Object.defineProperty(exports, "resolveMatchingVariations", { enumerable: true, 
 
 const { normalizeText, hasUnnegatedPattern } = __require("core/text.js");
 const { compileUserPattern } = __require("core/rules.js");
+const { matchCatalogItem } = __require("core/matcher.js");
 
 const COMPETING_GPU_RE =
-  /\b(?:gt\s*\d{3,4}|gtx\s*\d{3,4}(?:\s*(?:ti|super))?|rtx\s*[2345]\d{3}(?:\s*(?:ti|super))?|rx\s*[45679]\d{2,3}(?:\s*(?:xt|xtx|gre))?|arc\s*[ab]\d{3})\b/i;
+  /(?<![a-z0-9])(?:(?:(?:gt|gtx|rtx|rx)\s*)?(?:1060|1070|1080|1650|1660|2060|2070|2080|3050|3060|3070|3080|3090|4060|4070|4080|4090|5060|5070|5080|5090|6600|6650|6700|6750|6800|6900|7600|7700|7800|7900|9070)(?:\s*(?:ti|super|xt|xtx|gre))?|arc\s*[ab]\d{3})(?![a-z0-9])/i;
+
+const GPU_MODEL_TOKEN_RE =
+  /(?<![a-z0-9])(?:(gt|gtx|rtx|rx)\s*)?(1060|1070|1080|1650|1660|2060|2070|2080|3050|3060|3070|3080|3090|4060|4070|4080|4090|5060|5070|5080|5090|6600|6650|6700|6750|6800|6900|7600|7700|7800|7900|9070)(?:\s*(ti\s*super|ti|super|xtx|xt|gre))?(?![a-z0-9])/i;
 
 const ACCESSORY_OPTION_RE =
   /(?:พัดลม|สายไฟ|กล่องเปล่า|เฉพาะกล่อง|ซิงค์|ขาตั้ง|เคส|ฟิล์ม|น็อต|cable|fan\s*only|bracket|riser|waterblock|box\s*only|dummy|cooler\s*only)/i;
+
+function buildBareGpuRegex(text, itemId = null) {
+  if (!text) return null;
+  const m = GPU_MODEL_TOKEN_RE.exec(String(text));
+  if (!m) return null;
+
+  const prefix = m[1] ? m[1].toLowerCase() : null;
+  const num = m[2];
+  const rawSuffix = m[3] ? m[3].toLowerCase().replace(/\s+/g, ' ').trim() : '';
+
+  const prefixPat = prefix ? `(?:${prefix}\\s*)?` : '(?:(?:gt|gtx|rtx|rx)\\s*)?';
+  let suffixPat;
+  if (!rawSuffix) {
+    suffixPat = '(?![a-z0-9])(?!\\s*(?:ti|super|xt|xtx|gre)(?![a-z0-9]))';
+  } else if (rawSuffix === 'ti') {
+    suffixPat = '\\s*ti(?![a-z0-9])(?!\\s*super(?![a-z0-9]))';
+  } else {
+    suffixPat = `\\s*${rawSuffix.replace(/\s+/g, '\\s*')}(?![a-z0-9])`;
+  }
+
+  const vramGuard =
+    itemId === 'rtx_3060_12gb' ? '(?!.*(?<![a-z0-9])8\\s*gb?(?![a-z0-9]))' : '';
+
+  return new RegExp(`(?<![a-z0-9])${prefixPat}${num}${suffixPat}${vramGuard}`, 'i');
+}
+
+function findSearchCatalogItem(query, profile) {
+  if (!query || !profile) return null;
+  const direct = matchCatalogItem(query, profile);
+  if (direct) return direct;
+
+  const gpuMatch = GPU_MODEL_TOKEN_RE.exec(query);
+  if (gpuMatch && !gpuMatch[1]) {
+    const suffix = gpuMatch[3] ? ` ${gpuMatch[3]}` : '';
+    for (const prefix of ['rtx', 'rx', 'gtx', 'gt']) {
+      const candidate = matchCatalogItem(`${prefix} ${gpuMatch[2]}${suffix}`, profile);
+      if (candidate) return candidate;
+    }
+  }
+  return null;
+}
 
 function toNonGlobalRegex(raw) {
   if (!raw) return null;
@@ -6659,11 +6936,22 @@ function normalizeModels(models) {
       if (Number.isFinite(parsedStock)) stock = parsedStock;
     }
 
+    const tierIndex = Array.isArray(m.tierIndex)
+      ? [...m.tierIndex]
+      : (Array.isArray(m.extinfo?.tier_index)
+          ? [...m.extinfo.tier_index]
+          : (m.tierIndex ?? null));
+    const tierLabels = Array.isArray(m.tierLabels)
+      ? [...m.tierLabels]
+      : (m.tierLabels ?? null);
+
     rawEntries.push({
       modelId: m.modelId ?? m.modelid ?? m.id ?? null,
       name: String(m.name ?? m.title ?? '').trim(),
       rawPrice,
       stock,
+      tierIndex,
+      tierLabels,
     });
   }
 
@@ -6680,6 +6968,8 @@ function normalizeModels(models) {
         name: entry.name,
         price,
         stock: entry.stock,
+        tierIndex: entry.tierIndex,
+        tierLabels: entry.tierLabels,
       };
     })
     .filter((opt) => Number.isFinite(opt.price) && opt.price > 0);
@@ -6750,6 +7040,40 @@ function resolveMatchingVariations(
   const excludeCtxList = toRegexList(profile?.excludeContextRe);
 
   const cardPatterns = getItemPatterns(cardItem);
+  const cardBareGpuRe =
+    cardItem?.kind === 'gpu' ? buildBareGpuRegex(cardItem.name || cardItem.id, cardItem.id) : null;
+  if (cardBareGpuRe) {
+    cardPatterns.push(cardBareGpuRe);
+  }
+
+  const lastSearchQuery =
+    typeof state?.lastSearchQuery === 'string' ? state.lastSearchQuery.trim() : '';
+  let targetItem = null;
+  let targetMatcher = null;
+
+  if (!extraInc && lastSearchQuery && hasDistinctModelOptions) {
+    targetItem = findSearchCatalogItem(lastSearchQuery, profile);
+    const patterns = [];
+    if (targetItem) {
+      patterns.push(...getItemPatterns(targetItem.item ?? targetItem));
+      if (targetItem.kind === 'gpu') {
+        const bareGpuRe = buildBareGpuRegex(targetItem.name || lastSearchQuery, targetItem.id);
+        if (bareGpuRe) patterns.push(bareGpuRe);
+      }
+    } else {
+      const bareGpuRe = buildBareGpuRegex(lastSearchQuery);
+      if (bareGpuRe) {
+        patterns.push(bareGpuRe);
+      } else {
+        const compiledQuery = compileUserPattern(lastSearchQuery);
+        if (compiledQuery.regex) patterns.push(compiledQuery.regex);
+      }
+    }
+    if (patterns.length > 0) {
+      targetMatcher = patterns;
+    }
+  }
+
   const matchedOptions = [];
   const outOfStockMatches = [];
 
@@ -6776,10 +7100,10 @@ function resolveMatchingVariations(
     if (!normTestText) continue;
 
     let matchesTarget = true;
-    if (cardPatterns.length > 0) {
+    if (hasDistinctModelOptions && targetMatcher) {
+      matchesTarget = targetMatcher.some((pat) => hasUnnegatedPattern(normTestText, pat));
+    } else if (cardPatterns.length > 0) {
       matchesTarget = cardPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
-    } else if (hasDistinctModelOptions && catalogPatterns.length > 0) {
-      matchesTarget = catalogPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
     } else if (catalogPatterns.length > 0) {
       matchesTarget = catalogPatterns.some((pat) => hasUnnegatedPattern(normTestText, pat));
     }
@@ -6813,6 +7137,7 @@ function resolveMatchingVariations(
       cheapestOverallPrice,
       isBaitCard:
         cheapestOverallPrice !== null && cheapestOverallPrice < bestOption.price * 0.85,
+      ...(targetItem ? { targetItem } : {}),
     };
   }
 
@@ -7050,6 +7375,17 @@ function updateLiveDomCards(adapter, matches, killed, state) {
     }
 }
 
+function getSearchKeywordFromUrl(loc = typeof window !== 'undefined' ? window.location : null) {
+    if (!loc) return '';
+    try {
+        const params = new URLSearchParams(loc.search || '');
+        const kw = params.get('keyword') || params.get('q') || params.get('query') || '';
+        return String(kw).trim();
+    } catch {
+        return '';
+    }
+}
+
 function initMarketplaceDealSniper() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return null;
 
@@ -7087,6 +7423,22 @@ function initMarketplaceDealSniper() {
     }
 
     let activePoolKey = getPoolKey();
+
+    function syncSearchQueryFromUrl() {
+        if (!isFeedPage()) return;
+        const kw = getSearchKeywordFromUrl();
+        if (kw && kw !== state.lastSearchQuery) {
+            collectedPool.clear();
+            savePoolSnapshot(activePoolKey, []);
+            lastMatches = [];
+            lastKilled = [];
+            hasRunStep3 = false;
+            state.lastSearchQuery = kw;
+            Object.assign(state, saveState(state));
+        }
+    }
+
+    syncSearchQueryFromUrl();
 
     function restorePoolFromSnapshot(poolKey) {
         if (!isFeedPage()) return;
@@ -7207,7 +7559,7 @@ function initMarketplaceDealSniper() {
         }, 250);
     }
 
-    function renderPdpBanner(pdp, ev) {
+    function renderPdpBanner(pdp, ev, selRes = null) {
         if (!document.body) {
             pendingBannerPdp = pdp;
             return;
@@ -7225,21 +7577,40 @@ function initMarketplaceDealSniper() {
         let border = '#4ade80';
         let message = '';
 
+        const isAutoSelected = Boolean(
+            selRes &&
+            ((Array.isArray(selRes.clicked) && selRes.clicked.length > 0) ||
+             (Array.isArray(selRes.alreadySelected) && selRes.alreadySelected.length > 0)) &&
+            (!Array.isArray(selRes.failed) || selRes.failed.length === 0)
+        );
+
         if (ev.rejectReason === 'bait-options-no-match') {
             bg = '#7f1d1d';
             fg = '#fee2e2';
             border = '#f87171';
-            message = `❌ BAIT LISTING: No matching in-stock option (available: ${ev.availableSummary || 'none'})`;
+            message = ev.availableSummary
+                ? `❌ BAIT LISTING: No in-stock matching option found (available: ${ev.availableSummary})`
+                : '❌ BAIT LISTING: No in-stock matching option found';
         } else if (!ev.rejected) {
             const modelName = ev.model?.name || ev.match?.name || ev.title || 'Match';
-            const priceStr = ev.price != null ? `฿${Math.round(ev.price).toLocaleString('en-US')}` : 'N/A';
-            const variantPart = ev.matchedVariantName ? ` (${ev.matchedVariantName})` : '';
-            const baitPart = ev.isBaitCard
-                ? (ev.cheapestOverallPrice != null
-                    ? ` ⚠️ Card showed bait ฿${Math.round(ev.cheapestOverallPrice).toLocaleString('en-US')}`
-                    : ' ⚠️ Card showed bait')
-                : '';
-            message = `✅ Real ${modelName}: ${priceStr}${variantPart}${baitPart}`;
+            const realPrice = ev.price != null ? Math.round(ev.price).toLocaleString('en-US') : null;
+            const priceStr = realPrice != null ? `฿${realPrice}` : 'N/A';
+            const variantName = ev.matchedVariantName || '';
+            const bait = (ev.isBaitCard && ev.cheapestOverallPrice != null)
+                ? Math.round(ev.cheapestOverallPrice).toLocaleString('en-US')
+                : null;
+
+            if (isAutoSelected) {
+                const label = variantName || modelName;
+                const baitPart = bait != null ? ` (card showed bait ฿${bait})` : '';
+                message = `✅ Auto-selected: "${label}" → Real Price: ${priceStr}${baitPart}`;
+            } else {
+                const variantPart = variantName ? ` (${variantName})` : '';
+                const baitPart = bait != null
+                    ? ` ⚠️ Card showed bait ฿${bait}`
+                    : (ev.isBaitCard ? ' ⚠️ Card showed bait' : '');
+                message = `✅ Real ${modelName}: ${priceStr}${variantPart}${baitPart}`;
+            }
             if (ev.isBaitCard) {
                 border = '#facc15';
             }
@@ -7339,11 +7710,43 @@ function initMarketplaceDealSniper() {
         });
 
         const profile = buildEffectiveProfile(state);
-        const cap = { supportsBackgroundFetch: Boolean(adapter.supportsBackgroundFetch) };
-        const ev = evaluateCandidate(collectedPool.get(pdp.id), record, profile, state, cap);
+        const cap = {
+            supportsBackgroundFetch: Boolean(adapter.supportsBackgroundFetch),
+            supportsOptionVerification: Boolean(adapter.supportsOptionVerification),
+        };
+        const evalState = {
+            ...state,
+            lastSearchQuery: typeof state.lastSearchQuery === 'string' ? state.lastSearchQuery : '',
+            adapterCapabilities: cap,
+        };
+        const ev = evaluateCandidate(collectedPool.get(pdp.id), record, profile, evalState, cap);
 
         if (!isFeedPage()) {
             renderPdpBanner(record, ev);
+
+            if (
+                document.body &&
+                !ev.rejected &&
+                ev.matchedOption &&
+                state.autoSelectVariation !== false &&
+                typeof adapter.autoSelectVariationOnPdp === 'function'
+            ) {
+                Promise.resolve(
+                    adapter.autoSelectVariationOnPdp(ev.matchedOption, record.tierVariations, document)
+                )
+                    .then((selRes) => {
+                        if (
+                            selRes &&
+                            ((Array.isArray(selRes.clicked) && selRes.clicked.length > 0) ||
+                             (Array.isArray(selRes.alreadySelected) && selRes.alreadySelected.length > 0)) &&
+                            (!Array.isArray(selRes.failed) || selRes.failed.length === 0)
+                        ) {
+                            renderPdpBanner(record, ev, selRes);
+                        }
+                    })
+                    .catch(() => {});
+            }
+
             if (
                 state.autoCloseVerifiedTabs &&
                 typeof window.opener !== 'undefined' &&
@@ -7784,6 +8187,7 @@ function initMarketplaceDealSniper() {
             lastKilled = [];
             hasRunStep3 = false;
         }
+        syncSearchQueryFromUrl();
         syncRouteState();
         if (!isFeedPage()) {
             setTimeout(checkActivePdpAndRender, 800);
@@ -7897,6 +8301,7 @@ function initMarketplaceDealSniper() {
             if (!state.profileId || (!PROFILES[state.profileId] && state.profileId !== 'custom')) {
                 state.profileId = 'smartphones';
             }
+            syncSearchQueryFromUrl();
             syncRouteState();
             panel.syncFromState();
             refreshPanelCounts();
@@ -8610,6 +9015,18 @@ const MODELS = [
         fairPrice: 21500, minClean: 15000,
         patterns: [wb(`(?:geforce\\s*)?rtx\\s*5070(?!\\s*(?:ti|super))|(?:การ์ดจอ|vga|gpu)\\s*(?:rtx\\s*)?5070(?!\\s*(?:ti|super|บาท|บ\\.|฿))`)],
         fuzzyBrand: ['rtx', 'geforce'], adjacentModelRe: /^5070(?!\s*(?:ti|super))(?![a-z0-9])/i,
+    },
+    {
+        id: 'rtx_5060_ti', name: 'RTX 5060 Ti', kind: 'gpu', tier: 2, specScore: 76,
+        fairPrice: 17500, minClean: 12000,
+        patterns: [wb(`(?:(?:geforce\\s*)?rtx\\s*)?5060\\s*ti`)],
+        fuzzyBrand: ['rtx', 'geforce'], adjacentModelRe: /^5060\s*ti(?![a-z0-9])/i,
+    },
+    {
+        id: 'rtx_5060', name: 'RTX 5060', kind: 'gpu', tier: 1, specScore: 70,
+        fairPrice: 13500, minClean: 9000,
+        patterns: [wb(`(?:geforce\\s*)?rtx\\s*5060(?!\\s*(?:ti|super))|(?:การ์ดจอ|vga|gpu)\\s*(?:rtx\\s*)?5060(?!\\s*(?:ti|super|บาท|บ\\.|฿))`)],
+        fuzzyBrand: ['rtx', 'geforce'], adjacentModelRe: /^5060(?!\s*(?:ti|super))(?![a-z0-9])/i,
     },
 
     // --- NVIDIA RTX 40-Series GPUs ---
@@ -10867,6 +11284,9 @@ function createPanel(options = {}) {
             const showAutoClose = paged || Boolean(currentAdapter?.supportsOptionVerification);
             refs.autoCloseRow.style.display = showAutoClose ? 'flex' : 'none';
         }
+        if (refs.autoSelectVariationRow) {
+            refs.autoSelectVariationRow.style.display = currentAdapter?.supportsOptionVerification ? 'flex' : 'none';
+        }
         syncStep1Button();
     }
 
@@ -10949,6 +11369,9 @@ function createPanel(options = {}) {
         if (refs.hideDupes) refs.hideDupes.checked = Boolean(state.hideDupes);
         if (refs.hideNonMatching) refs.hideNonMatching.checked = Boolean(state.hidePageNonMatches);
         if (refs.autoCloseTabs) refs.autoCloseTabs.checked = Boolean(state.autoCloseVerifiedTabs);
+        if (refs.autoSelectVariation) {
+            refs.autoSelectVariation.checked = state.autoSelectVariation !== false;
+        }
 
         applyMinimizedUi();
         syncDrawerVisibility();
@@ -11437,12 +11860,16 @@ function createPanel(options = {}) {
             persist();
         });
         const tAutoClose = makeToggle('Auto-close verified tabs', 'autoCloseVerifiedTabs');
+        const tAutoSelect = makeToggle('Auto-select best option on product page', 'autoSelectVariation');
+        tAutoSelect.cb.checked = state.autoSelectVariation !== false;
         refs.safeOnly = tSafe.cb;
         refs.allowImport = tImport.cb;
         refs.hideDupes = tDupes.cb;
         refs.hideNonMatching = tHide.cb;
         refs.autoCloseTabs = tAutoClose.cb;
         refs.autoCloseRow = tAutoClose.row;
+        refs.autoSelectVariation = tAutoSelect.cb;
+        refs.autoSelectVariationRow = tAutoSelect.row;
 
         const togglesWrap = el('div', { className: 'mds-toggles' }, [
             tSafe.row,
@@ -11450,6 +11877,7 @@ function createPanel(options = {}) {
             tDupes.row,
             tHide.row,
             tAutoClose.row,
+            tAutoSelect.row,
         ]);
 
         // Pipeline buttons
